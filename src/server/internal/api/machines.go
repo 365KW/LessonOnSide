@@ -1,0 +1,326 @@
+package api
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"log/slog"
+	"net"
+	"net/http"
+	"strconv"
+	"strings"
+)
+
+type machineLookup struct {
+	Seat        int
+	Label       string
+	Fingerprint string
+}
+
+func (s *Server) machineByHostname(ctx context.Context, hostname string) (machineLookup, error) {
+	var m machineLookup
+	err := s.db.QueryRowContext(ctx,
+		`SELECT mi.seat_no, m.label, COALESCE(mi.fingerprint, '')
+		   FROM machine_identity mi JOIN machine m ON m.seat_no = mi.seat_no
+		  WHERE lower(mi.hostname) = lower(?) AND mi.hostname <> ''
+		  LIMIT 1`,
+		strings.TrimSpace(hostname),
+	).Scan(&m.Seat, &m.Label, &m.Fingerprint)
+	return m, err
+}
+
+// verifyMachine maps a computer name to a seat and enrolls the first
+// fingerprint seen for that computer. A changed fingerprint must be cleared by
+// the teacher before the client can use the seat again.
+func (s *Server) verifyMachine(ctx context.Context, hostname, fingerprint string, previous []string, ip string) (machineLookup, string, string, error) {
+	hostname = strings.TrimSpace(hostname)
+	fingerprint = strings.ToLower(strings.TrimSpace(fingerprint))
+	if hostname == "" || fingerprint == "" {
+		return machineLookup{}, "missing_machine",
+			"Open the desktop app on the classroom computer and try again.", nil
+	}
+	if len(fingerprint) > 128 {
+		return machineLookup{}, "invalid_machine", "Computer fingerprint is invalid.", nil
+	}
+
+	m, err := s.machineByHostname(ctx, hostname)
+	if errors.Is(err, sql.ErrNoRows) {
+		return machineLookup{}, "machine_not_enrolled",
+			"This computer is not enrolled. Ask the teacher to add its computer name.", nil
+	}
+	if err != nil {
+		return machineLookup{}, "", "", err
+	}
+
+	switch {
+	case m.Fingerprint == "":
+		var other int
+		err := s.db.QueryRowContext(ctx,
+			`SELECT seat_no FROM machine_identity
+			  WHERE fingerprint = ? AND seat_no <> ? LIMIT 1`,
+			fingerprint, m.Seat,
+		).Scan(&other)
+		if err == nil {
+			return machineLookup{}, "fingerprint_conflict",
+				"This computer identity is already assigned to another seat.", nil
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return machineLookup{}, "", "", err
+		}
+		if _, err := s.db.ExecContext(ctx,
+			`UPDATE machine_identity
+			    SET fingerprint = ?, fingerprint_updated_at = ?,
+			        enrolled_at = COALESCE(enrolled_at, ?), last_ip = ?
+			  WHERE seat_no = ?`,
+			fingerprint, now(), now(), ip, m.Seat,
+		); err != nil {
+			return machineLookup{}, "", "", err
+		}
+		m.Fingerprint = fingerprint
+		s.publish(ctx, "machine.updated", map[string]any{
+			"seat": m.Seat, "fingerprintChanged": true,
+		})
+	case !strings.EqualFold(m.Fingerprint, fingerprint):
+		knownOld := false
+		for _, old := range previous {
+			if strings.EqualFold(strings.TrimSpace(old), m.Fingerprint) {
+				knownOld = true
+				break
+			}
+		}
+		if !knownOld {
+			_, _ = s.db.ExecContext(ctx,
+				`UPDATE machine_identity SET last_ip = ? WHERE seat_no = ?`, ip, m.Seat)
+			return machineLookup{}, "fingerprint_mismatch",
+				"This computer's hardware changed. Ask the teacher to reset it.", nil
+		}
+		if _, err := s.db.ExecContext(ctx,
+			`UPDATE machine_identity
+			    SET fingerprint = ?, fingerprint_updated_at = ?, last_ip = ?
+			  WHERE seat_no = ?`,
+			fingerprint, now(), ip, m.Seat,
+		); err != nil {
+			return machineLookup{}, "", "", err
+		}
+		m.Fingerprint = fingerprint
+		s.publish(ctx, "machine.updated", map[string]any{
+			"seat": m.Seat, "fingerprintChanged": true,
+		})
+	default:
+		_, _ = s.db.ExecContext(ctx,
+			`UPDATE machine_identity SET last_ip = ? WHERE seat_no = ?`, ip, m.Seat)
+	}
+	return m, "", "", nil
+}
+
+func (s *Server) handleSetMachineHostname(w http.ResponseWriter, r *http.Request, sess session) {
+	if !requireTeacher(w, sess) {
+		return
+	}
+	seat, ok := seatPath(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		Hostname string `json:"hostname"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	hostname := strings.TrimSpace(req.Hostname)
+	if len([]rune(hostname)) > 100 {
+		writeError(w, http.StatusBadRequest, "hostname_too_long", "Computer name is too long.")
+		return
+	}
+	if hostname != "" {
+		var other int
+		err := s.db.QueryRowContext(r.Context(),
+			`SELECT seat_no FROM machine_identity
+			  WHERE lower(hostname) = lower(?) AND hostname <> '' AND seat_no <> ?`,
+			hostname, seat,
+		).Scan(&other)
+		if err == nil {
+			writeError(w, http.StatusConflict, "hostname_taken", "That computer name is already assigned to another seat.")
+			return
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			slog.Error("check hostname", "error", err)
+			writeError(w, http.StatusInternalServerError, "internal_error", "Could not save the computer name.")
+			return
+		}
+	}
+
+	var current string
+	err := s.db.QueryRowContext(r.Context(),
+		`SELECT hostname FROM machine_identity WHERE seat_no = ?`, seat,
+	).Scan(&current)
+	if errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "seat_not_found", "Seat not found.")
+		return
+	}
+	if err != nil {
+		slog.Error("load hostname", "error", err)
+		writeError(w, http.StatusInternalServerError, "internal_error", "Could not save the computer name.")
+		return
+	}
+
+	if _, err := s.db.ExecContext(r.Context(),
+		`UPDATE machine_identity
+		    SET hostname = ?,
+		        fingerprint = CASE WHEN lower(hostname) <> lower(?) THEN NULL ELSE fingerprint END,
+		        fingerprint_updated_at = CASE WHEN lower(hostname) <> lower(?) THEN NULL ELSE fingerprint_updated_at END
+		  WHERE seat_no = ?`,
+		hostname, hostname, hostname, seat,
+	); err != nil {
+		slog.Error("set hostname", "error", err)
+		writeError(w, http.StatusInternalServerError, "internal_error", "Could not save the computer name.")
+		return
+	}
+	s.publish(r.Context(), "machine.updated", map[string]any{"seat": seat, "hostname": hostname})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "seat": seat, "hostname": hostname})
+}
+
+func (s *Server) handleBulkMachineHostnames(w http.ResponseWriter, r *http.Request, sess session) {
+	if !requireTeacher(w, sess) {
+		return
+	}
+	var req struct {
+		Hostnames []string `json:"hostnames"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	if len(req.Hostnames) == 0 || len(req.Hostnames) > 60 {
+		writeError(w, http.StatusBadRequest, "invalid_roster", "Provide 1 to 60 computer names.")
+		return
+	}
+	seen := make(map[string]int, len(req.Hostnames))
+	for index, value := range req.Hostnames {
+		hostname := strings.TrimSpace(value)
+		if len([]rune(hostname)) > 100 {
+			writeError(w, http.StatusBadRequest, "hostname_too_long", "Computer name is too long.")
+			return
+		}
+		if hostname == "" {
+			continue
+		}
+		key := strings.ToLower(hostname)
+		if other, exists := seen[key]; exists {
+			writeError(w, http.StatusConflict, "hostname_duplicate",
+				"Computer names must be unique (seats "+strconv.Itoa(other+1)+" and "+strconv.Itoa(index+1)+").")
+			return
+		}
+		seen[key] = index
+	}
+
+	tx, err := s.db.BeginTx(r.Context(), nil)
+	if err != nil {
+		slog.Error("bulk hostname tx", "error", err)
+		writeError(w, http.StatusInternalServerError, "internal_error", "Could not save the computer roster.")
+		return
+	}
+	defer tx.Rollback()
+
+	for index, value := range req.Hostnames {
+		seat := index + 1
+		hostname := strings.TrimSpace(value)
+		if _, err := tx.ExecContext(r.Context(),
+			`UPDATE machine_identity
+			    SET hostname = ?,
+			        fingerprint = CASE WHEN lower(hostname) <> lower(?) THEN NULL ELSE fingerprint END,
+			        fingerprint_updated_at = CASE WHEN lower(hostname) <> lower(?) THEN NULL ELSE fingerprint_updated_at END
+			  WHERE seat_no = ?`,
+			hostname, hostname, hostname, seat,
+		); err != nil {
+			slog.Error("bulk hostname update", "error", err)
+			writeError(w, http.StatusInternalServerError, "internal_error", "Could not save the computer roster.")
+			return
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		slog.Error("bulk hostname commit", "error", err)
+		writeError(w, http.StatusInternalServerError, "internal_error", "Could not save the computer roster.")
+		return
+	}
+	s.publish(r.Context(), "machine.updated", map[string]any{"roster": true})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "count": len(req.Hostnames)})
+}
+
+func (s *Server) handleResetMachineFingerprint(w http.ResponseWriter, r *http.Request, sess session) {
+	if !requireTeacher(w, sess) {
+		return
+	}
+	seat, ok := seatPath(w, r)
+	if !ok {
+		return
+	}
+	result, err := s.db.ExecContext(r.Context(),
+		`UPDATE machine_identity
+		    SET fingerprint = NULL, fingerprint_updated_at = NULL
+		  WHERE seat_no = ?`, seat)
+	if err != nil {
+		slog.Error("reset fingerprint", "error", err)
+		writeError(w, http.StatusInternalServerError, "internal_error", "Could not reset the fingerprint.")
+		return
+	}
+	if rows, _ := result.RowsAffected(); rows == 0 {
+		writeError(w, http.StatusNotFound, "seat_not_found", "Seat not found.")
+		return
+	}
+	s.publish(r.Context(), "machine.updated", map[string]any{"seat": seat, "fingerprintReset": true})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "seat": seat})
+}
+
+type machineIdentityInfo struct {
+	Seat                 int    `json:"seat"`
+	Machine              string `json:"machine"`
+	Hostname             string `json:"hostname"`
+	Fingerprint          string `json:"fingerprint"`
+	FingerprintUpdatedAt string `json:"fingerprintUpdatedAt"`
+}
+
+func (s *Server) handleMachines(w http.ResponseWriter, r *http.Request, sess session) {
+	if !requireTeacher(w, sess) {
+		return
+	}
+	rows, err := s.db.QueryContext(r.Context(),
+		`SELECT m.seat_no, m.label,
+		        COALESCE(mi.hostname, ''), COALESCE(mi.fingerprint, ''), COALESCE(mi.fingerprint_updated_at, '')
+		   FROM machine m LEFT JOIN machine_identity mi ON mi.seat_no = m.seat_no
+		  ORDER BY m.seat_no`)
+	if err != nil {
+		slog.Error("list machines", "error", err)
+		writeError(w, http.StatusInternalServerError, "internal_error", "Could not load the machines.")
+		return
+	}
+	defer rows.Close()
+
+	machines := make([]machineIdentityInfo, 0, 60)
+	for rows.Next() {
+		var item machineIdentityInfo
+		if err := rows.Scan(&item.Seat, &item.Machine, &item.Hostname, &item.Fingerprint, &item.FingerprintUpdatedAt); err != nil {
+			slog.Error("scan machine", "error", err)
+			writeError(w, http.StatusInternalServerError, "internal_error", "Could not load the machines.")
+			return
+		}
+		machines = append(machines, item)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"machines": machines})
+}
+
+func seatPath(w http.ResponseWriter, r *http.Request) (int, bool) {
+	seat, err := strconv.Atoi(r.PathValue("seat"))
+	if err != nil || seat < 1 || seat > 60 {
+		writeError(w, http.StatusBadRequest, "invalid_seat", "Seat must be between 1 and 60.")
+		return 0, false
+	}
+	return seat, true
+}
+
+func clientIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err == nil {
+		return host
+	}
+	return r.RemoteAddr
+}

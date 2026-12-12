@@ -1,0 +1,27 @@
+{
+  "name": "lessononside-ui",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vite build --config vite.teacher.config.ts && vite build --config vite.student.config.ts",
+    "check": "node scripts/check-i18n.mjs && tsc -p teacher/tsconfig.json --noEmit && tsc -p student/tsconfig.json --noEmit",
+    "dev:teacher": "vite --config vite.teacher.config.ts",
+    "dev:student": "vite --config vite.student.config.ts",
+    "i18n": "node scripts/check-i18n.mjs"
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2"
+  },
+  "dependencies": {
+    "@ant-design/icons": "^6.3.4",
+    "antd": "^6.7.3",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-router-dom": "^7.18.7",
+    "zustand": "^5.1.0"
+  }
+}

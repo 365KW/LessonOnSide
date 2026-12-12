@@ -1,0 +1,335 @@
+package api
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+	"runtime/debug"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Server serves the classroom daemon HTTP API.
+type Server struct {
+	db      *sql.DB
+	hub     *Hub
+	mux     *http.ServeMux
+	handler http.Handler
+	started time.Time
+	version string
+	login   *loginLimiter
+}
+
+type loginLimiter struct {
+	mu     sync.Mutex
+	hits   map[string][]time.Time
+	window time.Duration
+	limit  int
+}
+
+func (l *loginLimiter) allow(key string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	cutoff := time.Now().Add(-l.window)
+	kept := make([]time.Time, 0, len(l.hits[key]))
+	for _, stamp := range l.hits[key] {
+		if stamp.After(cutoff) {
+			kept = append(kept, stamp)
+		}
+	}
+	if len(kept) >= l.limit {
+		l.hits[key] = kept
+		return false
+	}
+	l.hits[key] = append(kept, time.Now())
+	return true
+}
+
+func (l *loginLimiter) reset(key string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	delete(l.hits, key)
+}
+
+// New wires routes and middleware around the database.
+func New(database *sql.DB, version string) *Server {
+	s := &Server{
+		db:      database,
+		hub:     NewHub(),
+		mux:     http.NewServeMux(),
+		started: time.Now(),
+		version: version,
+		login:   &loginLimiter{hits: make(map[string][]time.Time), window: time.Minute, limit: 10},
+	}
+	s.routes()
+	s.handler = recoverer(cors(logger(s.mux)))
+	return s
+}
+
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	s.handler.ServeHTTP(w, r)
+}
+
+func (s *Server) routes() {
+	s.mux.HandleFunc("GET /api/health", s.handleHealth)
+	s.mux.HandleFunc("GET /api/status", s.handleStatus)
+
+	s.mux.HandleFunc("POST /api/auth/login", s.handleLogin)
+	s.mux.HandleFunc("POST /api/auth/register", s.handleRegister)
+	s.mux.HandleFunc("POST /api/enrollment/request", s.handleEnrollmentRequest)
+	s.mux.Handle("POST /api/enrollment/requests/{id}/approve", s.authed(s.handleApproveEnrollment))
+	s.mux.Handle("POST /api/enrollment/requests/{id}/reject", s.authed(s.handleRejectEnrollment))
+	s.mux.Handle("POST /api/auth/logout", s.authed(s.handleLogout))
+	s.mux.Handle("POST /api/codes", s.authed(s.handleCreateCode))
+	s.mux.Handle("POST /api/codes/{id}/revoke", s.authed(s.handleRevokeCode))
+
+	s.mux.Handle("GET /api/students", s.authed(s.handleStudents))
+	s.mux.Handle("PUT /api/students/{id}", s.authed(s.handleUpdateStudent))
+	s.mux.Handle("PUT /api/students/{id}/placement", s.authed(s.handleStudentPlacement))
+	s.mux.Handle("DELETE /api/students/{id}", s.authed(s.handleDeleteStudent))
+	s.mux.Handle("PUT /api/students/{id}/mute", s.authed(s.handleStudentMute))
+	s.mux.Handle("DELETE /api/students/{id}/mute", s.authed(s.handleStudentMute))
+	s.mux.Handle("GET /api/messages", s.authed(s.handleMessages))
+	s.mux.Handle("POST /api/messages", s.authed(s.handleMessages))
+	s.mux.Handle("GET /api/messages/{id}/attachment", s.authed(s.handleMessageAttachment))
+
+	s.mux.Handle("PUT /api/machines/roster", s.authed(s.handleBulkMachineHostnames))
+	s.mux.Handle("GET /api/machines", s.authed(s.handleMachines))
+	s.mux.Handle("PUT /api/machines/{seat}", s.authed(s.handleSetMachineHostname))
+	s.mux.Handle("POST /api/machines/{seat}/fingerprint/reset", s.authed(s.handleResetMachineFingerprint))
+	s.mux.Handle("GET /api/me", s.authed(s.handleMe))
+
+	s.mux.Handle("POST /api/classes", s.authed(s.handleCreateClass))
+	s.mux.Handle("PUT /api/classes/{id}", s.authed(s.handleUpdateClass))
+	s.mux.Handle("DELETE /api/classes/{id}", s.authed(s.handleDeleteClass))
+	s.mux.Handle("GET /api/export", s.authed(s.handleExport))
+	s.mux.Handle("GET /api/classroom", s.authed(s.handleClassroom))
+	s.mux.Handle("PUT /api/classroom", s.authed(s.handleUpdateClassroom))
+	s.mux.Handle("POST /api/classroom/lesson/start", s.authed(s.handleStartLesson))
+	s.mux.Handle("POST /api/classroom/lesson/end", s.authed(s.handleEndLesson))
+
+	s.mux.Handle("GET /api/guides", s.authed(s.handleGuides))
+	s.mux.Handle("POST /api/guides", s.authed(s.handleCreateGuide))
+	s.mux.Handle("GET /api/guides/{id}", s.authed(s.handleGuide))
+	s.mux.Handle("PUT /api/guides/{id}", s.authed(s.handleGuide))
+	s.mux.Handle("DELETE /api/guides/{id}", s.authed(s.handleGuide))
+	s.mux.Handle("POST /api/guides/{id}/clone", s.authed(s.handleCloneGuide))
+	s.mux.Handle("POST /api/guides/{id}/publish", s.authed(s.handlePublishGuide))
+	s.mux.Handle("GET /api/guides/assignments/{id}", s.authed(s.handleGuideAssignment))
+	s.mux.Handle("POST /api/guides/assignments/{id}/answer", s.authed(s.handleGuideAnswer))
+	s.mux.Handle("POST /api/guides/assignments/{id}/submit", s.authed(s.handleGuideSubmit))
+
+	s.mux.Handle("GET /api/quizzes", s.authed(s.handleQuizzes))
+	s.mux.Handle("POST /api/quizzes", s.authed(s.handleCreateQuiz))
+	s.mux.Handle("GET /api/quizzes/{id}", s.authed(s.handleQuiz))
+	s.mux.Handle("PUT /api/quizzes/{id}", s.authed(s.handleQuiz))
+	s.mux.Handle("DELETE /api/quizzes/{id}", s.authed(s.handleQuiz))
+	s.mux.Handle("POST /api/quizzes/{id}/clone", s.authed(s.handleCloneQuiz))
+	s.mux.Handle("POST /api/quizzes/{id}/publish", s.authed(s.handlePublishQuiz))
+	s.mux.Handle("GET /api/quizzes/assignments/{id}", s.authed(s.handleQuizAssignment))
+	s.mux.Handle("POST /api/quizzes/assignments/{id}/progress", s.authed(s.handleQuizProgress))
+	s.mux.Handle("POST /api/quizzes/assignments/{id}/submit", s.authed(s.handleQuizSubmit))
+
+	s.mux.Handle("GET /api/typing/articles", s.authed(s.handleTypingArticles))
+	s.mux.Handle("POST /api/typing/articles", s.authed(s.handleTypingArticles))
+	s.mux.Handle("GET /api/typing/articles/{id}", s.authed(s.handleTypingArticle))
+	s.mux.Handle("PUT /api/typing/articles/{id}", s.authed(s.handleTypingArticle))
+	s.mux.Handle("DELETE /api/typing/articles/{id}", s.authed(s.handleTypingArticle))
+	s.mux.Handle("GET /api/typing/sessions", s.authed(s.handleTypingSessions))
+	s.mux.Handle("POST /api/typing/sessions", s.authed(s.handleTypingSessions))
+	s.mux.Handle("POST /api/typing/sessions/{id}/stop", s.authed(s.handleTypingSessionAction))
+	s.mux.Handle("PUT /api/typing/sessions/{id}/allow", s.authed(s.handleTypingSessionAction))
+	s.mux.Handle("GET /api/typing/sessions/{id}/results", s.authed(s.handleTypingResults))
+	s.mux.Handle("GET /api/typing", s.authed(s.handleTypingCurrent))
+	s.mux.Handle("POST /api/typing/results", s.authed(s.handleTypingResult))
+
+	s.mux.Handle("GET /api/quick-response", s.authed(s.handleQuickResponse))
+	s.mux.Handle("POST /api/quick-response", s.authed(s.handleQuickResponse))
+	s.mux.Handle("POST /api/quick-response/{id}/answer", s.authed(s.handleQuickAnswer))
+	s.mux.Handle("POST /api/quick-response/{id}/end", s.authed(s.handleQuickEnd))
+
+	s.mux.HandleFunc("GET /api/events", s.handleEvents)
+}
+
+// ---------- middleware ----------
+
+type statusRecorder struct {
+	http.ResponseWriter
+	status int
+}
+
+func (r *statusRecorder) WriteHeader(code int) {
+	r.status = code
+	r.ResponseWriter.WriteHeader(code)
+}
+
+func (r *statusRecorder) Flush() {
+	if f, ok := r.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+func logger(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
+		next.ServeHTTP(rec, r)
+		slog.Info("http",
+			"method", r.Method,
+			"path", r.URL.Path,
+			"status", rec.status,
+			"duration_ms", time.Since(start).Milliseconds(),
+		)
+	})
+}
+
+func recoverer(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer func() {
+			if rec := recover(); rec != nil {
+				slog.Error("panic", "error", rec, "stack", string(debug.Stack()))
+				writeError(w, http.StatusInternalServerError, "internal_error", "Internal server error.")
+			}
+		}()
+		next.ServeHTTP(w, r)
+	})
+}
+
+func cors(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
+		w.Header().Set("Access-Control-Max-Age", "600")
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// ---------- shared helpers ----------
+
+type session struct {
+	TokenHash string
+	Role      string
+	TeacherID int64
+	StudentID int64
+	ClassID   int64
+	SeatNo    int64
+	Machine   string
+}
+
+type ctxKey string
+
+const sessionContextKey ctxKey = "session"
+
+func sessionFrom(r *http.Request) (session, bool) {
+	sess, ok := r.Context().Value(sessionContextKey).(session)
+	return sess, ok
+}
+
+func (s *Server) authed(next func(http.ResponseWriter, *http.Request, session)) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		token := bearerToken(r)
+		if token == "" {
+			writeError(w, http.StatusUnauthorized, "unauthorized", "Missing bearer token.")
+			return
+		}
+		hash := hashToken(token)
+		var sess session
+		err := s.db.QueryRowContext(r.Context(),
+			`SELECT token_hash, role, COALESCE(teacher_id,0), COALESCE(student_id,0),
+			        COALESCE(class_id,0), COALESCE(seat_no,0), machine_label
+			   FROM session WHERE token_hash = ?`, hash,
+		).Scan(&sess.TokenHash, &sess.Role, &sess.TeacherID, &sess.StudentID,
+			&sess.ClassID, &sess.SeatNo, &sess.Machine)
+		if errors.Is(err, sql.ErrNoRows) {
+			writeError(w, http.StatusUnauthorized, "unauthorized", "Session expired or not found.")
+			return
+		}
+		if err != nil {
+			slog.Error("load session", "error", err)
+			writeError(w, http.StatusInternalServerError, "internal_error", "Could not load session.")
+			return
+		}
+		if _, err := s.db.ExecContext(r.Context(),
+			`UPDATE session SET last_seen_at = ? WHERE token_hash = ?`, now(), hash,
+		); err != nil {
+			slog.Warn("touch session", "error", err)
+		}
+		next(w, r, sess)
+	})
+}
+
+func bearerToken(r *http.Request) string {
+	header := r.Header.Get("Authorization")
+	if strings.HasPrefix(header, "Bearer ") {
+		return strings.TrimSpace(strings.TrimPrefix(header, "Bearer "))
+	}
+	// EventSource cannot set headers, so SSE may pass the token in the query.
+	return strings.TrimSpace(r.URL.Query().Get("token"))
+}
+
+func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", "Request body is not valid JSON.")
+		return false
+	}
+	return true
+}
+
+func writeJSON(w http.ResponseWriter, status int, payload any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(payload)
+}
+
+type apiError struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+func writeError(w http.ResponseWriter, status int, code, message string) {
+	writeJSON(w, status, map[string]any{"error": apiError{Code: code, Message: message}})
+}
+
+func now() string {
+	return time.Now().UTC().Format(time.RFC3339)
+}
+
+// ---------- events ----------
+
+type Event struct {
+	ID        int64           `json:"id"`
+	Type      string          `json:"type"`
+	Data      json.RawMessage `json:"data"`
+	CreatedAt string          `json:"createdAt"`
+}
+
+func (s *Server) publish(ctx context.Context, eventType string, payload any) {
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		slog.Error("marshal event", "type", eventType, "error", err)
+		return
+	}
+	created := now()
+	result, err := s.db.ExecContext(ctx,
+		`INSERT INTO event(type, payload_json, created_at) VALUES (?, ?, ?)`,
+		eventType, string(raw), created,
+	)
+	if err != nil {
+		slog.Error("store event", "type", eventType, "error", err)
+		return
+	}
+	id, _ := result.LastInsertId()
+	s.hub.Broadcast(Event{ID: id, Type: eventType, Data: raw, CreatedAt: created})
+}

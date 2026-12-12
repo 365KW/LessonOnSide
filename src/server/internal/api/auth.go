@@ -1,0 +1,357 @@
+package api
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"strings"
+
+	"lessononside/losd/internal/auth"
+)
+
+type loginRequest struct {
+	Role        string   `json:"role"`
+	Username    string   `json:"username"`
+	Password    string   `json:"password"`
+	Class       string   `json:"class"`
+	Name        string   `json:"name"`
+	Seat        int      `json:"seat"`
+	Hostname    string   `json:"hostname"`
+	Fingerprint string   `json:"fingerprint"`
+	Previous    []string `json:"previous"`
+}
+
+type teacherUser struct {
+	ID          int64  `json:"id"`
+	Username    string `json:"username"`
+	DisplayName string `json:"displayName"`
+}
+
+type studentUser struct {
+	ID        int64  `json:"id"`
+	Name      string `json:"name"`
+	ClassID   int64  `json:"classId"`
+	ClassName string `json:"className"`
+	Seat      int    `json:"seat"`
+	Machine   string `json:"machine"`
+	LoginTime string `json:"loginTime"`
+}
+
+type loginResponse struct {
+	Token     string             `json:"token"`
+	Role      string             `json:"role"`
+	User      any                `json:"user"`
+	Classroom *classroomSnapshot `json:"classroom,omitempty"`
+}
+
+func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
+	if !s.login.allow(clientIP(r)) {
+		w.Header().Set("Retry-After", "60")
+		writeError(w, http.StatusTooManyRequests, "too_many_attempts", "Too many sign-in attempts. Wait a minute.")
+		return
+	}
+	var req loginRequest
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	if strings.TrimSpace(req.Password) == "" {
+		writeError(w, http.StatusBadRequest, "missing_password", "Password is required.")
+		return
+	}
+	if strings.EqualFold(strings.TrimSpace(req.Role), "student") {
+		s.loginStudent(w, r, req)
+		return
+	}
+	s.loginTeacher(w, r, req)
+}
+
+func (s *Server) loginTeacher(w http.ResponseWriter, r *http.Request, req loginRequest) {
+	username := strings.TrimSpace(req.Username)
+	if username == "" {
+		writeError(w, http.StatusBadRequest, "missing_username", "Username is required.")
+		return
+	}
+
+	var (
+		id          int64
+		displayName string
+		hash        string
+		disabled    bool
+	)
+	err := s.db.QueryRowContext(r.Context(),
+		`SELECT id, display_name, password_hash, disabled FROM teacher WHERE lower(username) = lower(?)`,
+		username,
+	).Scan(&id, &displayName, &hash, &disabled)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && !verifyPassword(req.Password, hash)) {
+		writeError(w, http.StatusUnauthorized, "invalid_credentials", "Wrong username or password.")
+		return
+	}
+	if err != nil {
+		slog.Error("teacher login", "error", err)
+		writeError(w, http.StatusInternalServerError, "internal_error", "Could not sign in.")
+		return
+	}
+	if disabled {
+		writeError(w, http.StatusForbidden, "account_disabled", "This teacher account is disabled.")
+		return
+	}
+
+	token := newToken()
+	if err := s.createSession(r.Context(), session{
+		TokenHash: hashToken(token),
+		Role:      "teacher",
+		TeacherID: id,
+	}); err != nil {
+		slog.Error("create teacher session", "error", err)
+		writeError(w, http.StatusInternalServerError, "internal_error", "Could not sign in.")
+		return
+	}
+	_, _ = s.db.ExecContext(r.Context(), `UPDATE teacher SET last_seen_at = ? WHERE id = ?`, now(), id)
+	s.publish(r.Context(), "teacher.online", map[string]any{"teacherId": id, "displayName": displayName})
+	s.login.reset(clientIP(r))
+
+	writeJSON(w, http.StatusOK, loginResponse{
+		Token: token,
+		Role:  "teacher",
+		User:  teacherUser{ID: id, Username: username, DisplayName: displayName},
+	})
+}
+
+func (s *Server) loginStudent(w http.ResponseWriter, r *http.Request, req loginRequest) {
+	className := strings.TrimSpace(req.Class)
+	studentName := strings.TrimSpace(req.Name)
+	if studentName == "" {
+		writeError(w, http.StatusBadRequest, "missing_identity", "Student name is required.")
+		return
+	}
+
+	state, err := s.readClassroom(r.Context())
+	if err != nil {
+		slog.Error("read classroom for student login", "error", err)
+		writeError(w, http.StatusInternalServerError, "internal_error", "Could not read classroom state.")
+		return
+	}
+	if className == "" {
+		className = state.Class.Name
+	}
+	if !strings.EqualFold(state.Class.Name, className) {
+		writeError(w, http.StatusConflict, "wrong_class",
+			"Wrong class. Find the teacher to switch the teaching class.")
+		return
+	}
+
+	var (
+		studentID   int64
+		password    string
+		studentSeat int
+	)
+	err = s.db.QueryRowContext(r.Context(),
+		`SELECT id, password_hash, seat_no FROM student
+		  WHERE class_id = ? AND lower(name) = lower(?) AND status = 'active'
+		  LIMIT 1`,
+		state.Class.ID, studentName,
+	).Scan(&studentID, &password, &studentSeat)
+	if errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusUnauthorized, "invalid_credentials", "Student is not in the current class. Ask the teacher to switch the class.")
+		return
+	}
+	if err != nil {
+		slog.Error("student login lookup", "error", err)
+		writeError(w, http.StatusInternalServerError, "internal_error", "Could not sign in.")
+		return
+	}
+	if !verifyPassword(req.Password, password) {
+		writeError(w, http.StatusUnauthorized, "invalid_credentials", "Wrong student name or password.")
+		return
+	}
+
+	machine, code, message, err := s.verifyMachine(r.Context(), req.Hostname, req.Fingerprint, req.Previous, clientIP(r))
+	if err != nil {
+		slog.Error("verify login machine", "error", err)
+		writeError(w, http.StatusInternalServerError, "internal_error", "Could not verify this computer.")
+		return
+	}
+	if code != "" {
+		status := http.StatusConflict
+		if code == "missing_machine" || code == "invalid_machine" {
+			status = http.StatusBadRequest
+		}
+		writeError(w, status, code, message)
+		return
+	}
+	if machine.Seat != studentSeat {
+		writeError(w, http.StatusConflict, "wrong_machine",
+			" You are not at your assigned seat. Your seat is "+fmt.Sprintf("%02d", studentSeat)+".")
+		return
+	}
+	if req.Seat != 0 && req.Seat != studentSeat {
+		writeError(w, http.StatusConflict, "seat_mismatch",
+			"This seat does not belong to the student. Ask the teacher to check the seating plan.")
+		return
+	}
+
+	var occupiedBy string
+	err = s.db.QueryRowContext(r.Context(),
+		`SELECT st.name FROM session se
+		   JOIN student st ON st.id = se.student_id
+		  WHERE se.role = 'student' AND se.class_id = ? AND se.seat_no = ?
+		    AND se.student_id <> ?
+		  LIMIT 1`,
+		state.Class.ID, studentSeat, studentID,
+	).Scan(&occupiedBy)
+	if err == nil {
+		writeError(w, http.StatusConflict, "seat_occupied",
+			"Machine is already signed in by "+occupiedBy+". Ask the teacher to release it.")
+		return
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		slog.Error("check seat occupancy", "error", err)
+		writeError(w, http.StatusInternalServerError, "internal_error", "Could not check machine occupancy.")
+		return
+	}
+
+	// A student has one live session: signing in again rotates the token.
+	if _, err := s.db.ExecContext(r.Context(),
+		`DELETE FROM session WHERE role = 'student' AND student_id = ?`, studentID,
+	); err != nil {
+		slog.Error("rotate student session", "error", err)
+		writeError(w, http.StatusInternalServerError, "internal_error", "Could not sign in.")
+		return
+	}
+
+	loginTime := now()
+	token := newToken()
+	if err := s.createSession(r.Context(), session{
+		TokenHash: hashToken(token),
+		Role:      "student",
+		StudentID: studentID,
+		ClassID:   state.Class.ID,
+		SeatNo:    int64(studentSeat),
+		Machine:   machine.Label,
+	}, loginTime); err != nil {
+		slog.Error("create student session", "error", err)
+		writeError(w, http.StatusInternalServerError, "internal_error", "Could not sign in.")
+		return
+	}
+	_, _ = s.db.ExecContext(r.Context(), `UPDATE student SET last_seen_at = ? WHERE id = ?`, loginTime, studentID)
+	s.publish(r.Context(), "student.online", map[string]any{
+		"class":       state.Class.Name,
+		"classId":     state.Class.ID,
+		"studentId":   studentID,
+		"studentName": studentName,
+		"seat":        studentSeat,
+		"machine":     machine.Label,
+		"loginTime":   loginTime,
+		"occupiedBy":  studentName,
+	})
+
+	snapshot, err := s.snapshotFor(r.Context(), session{
+		Role: "student", StudentID: studentID, ClassID: state.Class.ID, SeatNo: int64(studentSeat), Machine: machine.Label,
+	})
+	if err != nil {
+		slog.Error("student snapshot", "error", err)
+	}
+	s.login.reset(clientIP(r))
+	writeJSON(w, http.StatusOK, loginResponse{
+		Token: token,
+		Role:  "student",
+		User: studentUser{
+			ID:        studentID,
+			Name:      studentName,
+			ClassID:   state.Class.ID,
+			ClassName: state.Class.Name,
+			Seat:      studentSeat,
+			Machine:   machine.Label,
+			LoginTime: loginTime,
+		},
+		Classroom: snapshot,
+	})
+}
+
+func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request, sess session) {
+	if _, err := s.db.ExecContext(r.Context(), `DELETE FROM session WHERE token_hash = ?`, sess.TokenHash); err != nil {
+		slog.Error("logout", "error", err)
+		writeError(w, http.StatusInternalServerError, "internal_error", "Could not sign out.")
+		return
+	}
+	if sess.Role == "student" {
+		var name string
+		_ = s.db.QueryRowContext(r.Context(), `SELECT name FROM student WHERE id = ?`, sess.StudentID).Scan(&name)
+		s.publish(r.Context(), "student.offline", map[string]any{
+			"classId":     sess.ClassID,
+			"studentId":   sess.StudentID,
+			"studentName": name,
+			"seat":        sess.SeatNo,
+			"machine":     sess.Machine,
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) handleMe(w http.ResponseWriter, r *http.Request, sess session) {
+	if sess.Role == "teacher" {
+		var u teacherUser
+		err := s.db.QueryRowContext(r.Context(),
+			`SELECT id, username, display_name FROM teacher WHERE id = ?`, sess.TeacherID,
+		).Scan(&u.ID, &u.Username, &u.DisplayName)
+		if err != nil {
+			writeError(w, http.StatusUnauthorized, "unauthorized", "Teacher account not found.")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"role": "teacher", "user": u})
+		return
+	}
+
+	var u studentUser
+	var machine sql.NullString
+	err := s.db.QueryRowContext(r.Context(),
+		`SELECT st.id, st.name, st.class_id, c.name, st.seat_no
+		   FROM student st JOIN class c ON c.id = st.class_id
+		  WHERE st.id = ?`, sess.StudentID,
+	).Scan(&u.ID, &u.Name, &u.ClassID, &u.ClassName, &u.Seat)
+	if err != nil {
+		writeError(w, http.StatusUnauthorized, "unauthorized", "Student account not found.")
+		return
+	}
+	_ = s.db.QueryRowContext(r.Context(), `SELECT label FROM machine WHERE seat_no = ?`, u.Seat).Scan(&machine)
+	u.Machine = machine.String
+	snapshot, _ := s.snapshotFor(r.Context(), sess)
+	writeJSON(w, http.StatusOK, map[string]any{"role": "student", "user": u, "classroom": snapshot})
+}
+
+func (s *Server) createSession(ctx context.Context, sess session, createdAt ...string) error {
+	stamp := now()
+	if len(createdAt) > 0 && createdAt[0] != "" {
+		stamp = createdAt[0]
+	}
+	_, err := s.db.ExecContext(ctx,
+		`INSERT INTO session(token_hash, role, teacher_id, student_id, class_id, seat_no, machine_label, created_at, last_seen_at)
+		 VALUES (?, ?, NULLIF(?, 0), NULLIF(?, 0), NULLIF(?, 0), NULLIF(?, 0), ?, ?, ?)`,
+		sess.TokenHash, sess.Role, sess.TeacherID, sess.StudentID, sess.ClassID, sess.SeatNo,
+		sess.Machine, stamp, stamp,
+	)
+	return err
+}
+
+func newToken() string {
+	buf := make([]byte, 32)
+	if _, err := rand.Read(buf); err != nil {
+		panic("crypto/rand unavailable: " + err.Error())
+	}
+	return hex.EncodeToString(buf)
+}
+
+func hashToken(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:])
+}
+
+func verifyPassword(password, hash string) bool {
+	return auth.VerifyPassword(password, hash)
+}

@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Software information</title>
+<link rel="stylesheet" href="styles.css">
+<style>
+  body{overflow:auto}
+  .software-page{max-width:560px;margin:0 auto;padding:24px}
+  .software-page h1{font-size:24px;margin:0 0 18px;letter-spacing:-.02em}
+  .software-page .settings-value{white-space:normal;overflow-wrap:anywhere;text-align:right;color:var(--ink);max-width:60%}
+  .software-page .settings-group{margin-bottom:0}
+  @media (max-width:640px){
+    .software-page{padding:16px}
+    .software-page .settings-row{align-items:flex-start;flex-direction:column;gap:8px}
+    .software-page .settings-value{text-align:left;max-width:100%}
+  }
+</style>
+</head>
+<body class="software-page">
+  <h1 data-i18n="Software information">Software information</h1>
+  <section class="settings-group">
+    <div class="settings-row">
+      <div><strong data-i18n="Version">Version</strong><p data-i18n="Client version.">Client version.</p></div>
+      <span class="settings-value" id="software-version">—</span>
+    </div>
+    <div class="settings-row">
+      <div><strong data-i18n="Build">Build</strong><p data-i18n="Daemon version this client is connected to.">Daemon version this client is connected to.</p></div>
+      <span class="settings-value" id="software-build">—</span>
+    </div>
+    <div class="settings-row">
+      <div><strong data-i18n="Server address">Server address</strong><p data-i18n="Current classroom server on the intranet.">Current classroom server on the intranet.</p></div>
+      <span class="settings-value" id="software-server">—</span>
+    </div>
+    <div class="settings-row">
+      <div><strong data-i18n="Computer name">Computer name</strong><p data-i18n="Assigned by the teacher in seat order.">Assigned by the teacher in seat order.</p></div>
+      <span class="settings-value" id="software-computer">—</span>
+    </div>
+    <div class="settings-row">
+      <div><strong data-i18n="Fingerprint">Fingerprint</strong><p data-i18n="Hardware identity. A known hardware change updates automatically.">Hardware identity. A known hardware change updates automatically.</p></div>
+      <span class="settings-value" id="software-fingerprint">—</span>
+    </div>
+  </section>
+  <script type="module" src="software.js"></script>
+</body>
+</html>

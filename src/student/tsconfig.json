@@ -1,0 +1,9 @@
+{
+  "extends": "../tsconfig.base.json",
+  "include": [
+    "ui/**/*.ts",
+    "ui/**/*.tsx",
+    "../shared/**/*.ts",
+    "../shared/**/*.tsx"
+  ]
+}

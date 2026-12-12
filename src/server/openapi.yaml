@@ -1,0 +1,1101 @@
+openapi: 3.0.3
+info:
+  title: losd classroom daemon API
+  version: 0.1.0
+servers:
+  - url: http://127.0.0.1:8787
+tags:
+  - name: Health
+  - name: Auth
+  - name: Classroom
+  - name: Codes
+  - name: Machines
+  - name: Students
+  - name: Events
+paths:
+  /api/health:
+    get:
+      tags: [Health]
+      summary: Daemon health
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Health"
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /api/status:
+    get:
+      tags: [Health]
+      summary: Public class and lesson status
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClassStatus"
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /api/auth/login:
+    post:
+      tags: [Auth]
+      summary: Teacher or student login
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginRequest"
+      responses:
+        "200":
+          description: Logged in
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LoginResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /api/auth/register:
+    post:
+      tags: [Auth]
+      summary: Register a student with a class enrollment code
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegisterRequest"
+      responses:
+        "200":
+          description: Registered and logged in
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LoginResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /api/auth/logout:
+    post:
+      tags: [Auth]
+      summary: Delete the current session
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Logged out
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Ok"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /api/me:
+    get:
+      tags: [Auth]
+      summary: Current account
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MeResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /api/codes:
+    post:
+      tags: [Codes]
+      summary: Create an enrollment code
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateCodeRequest"
+      responses:
+        "200":
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AccessCode"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /api/codes/{id}/revoke:
+    post:
+      tags: [Codes]
+      summary: Discard an enrollment code
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Discarded
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Ok"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/enrollment/request:
+    post:
+      tags: [Enrollment]
+      summary: Ask the teacher to enroll this computer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [hostname, fingerprint]
+              properties:
+                hostname:
+                  type: string
+                fingerprint:
+                  type: string
+      responses:
+        "200":
+          description: Pending request
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: integer
+                  status:
+                    type: string
+        "400":
+          $ref: "#/components/responses/BadRequest"
+  /api/enrollment/requests/{id}/approve:
+    post:
+      tags: [Enrollment]
+      summary: Map a requested computer to a seat
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [seat]
+              properties:
+                seat:
+                  type: integer
+                  minimum: 1
+                  maximum: 60
+      responses:
+        "200":
+          description: Mapped
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MachineIdentity"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/enrollment/requests/{id}/reject:
+    post:
+      tags: [Enrollment]
+      summary: Reject a requested computer
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Rejected
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Ok"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/classes:
+    post:
+      tags: [Classroom]
+      summary: Create a class
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateClassRequest"
+      responses:
+        "200":
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClassInfo"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/classes/{id}:
+    put:
+      tags: [Classroom]
+      summary: Update a class
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateClassRequest"
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClassInfo"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/classroom:
+    get:
+      tags: [Classroom]
+      summary: Current class, lesson state, seats and presence
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClassroomSnapshot"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    put:
+      tags: [Classroom]
+      summary: Switch class or change the lesson topic
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateClassroomRequest"
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClassroomSnapshot"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /api/classroom/lesson/start:
+    post:
+      tags: [Classroom]
+      summary: Open the lesson
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Lesson open
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClassroomSnapshot"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /api/classroom/lesson/end:
+    post:
+      tags: [Classroom]
+      summary: Close the lesson
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Lesson closed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClassroomSnapshot"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /api/machines:
+    get:
+      tags: [Machines]
+      summary: List all machines with computer names and fingerprints
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MachineList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/machines/roster:
+    put:
+      tags: [Machines]
+      summary: Save computer names in seat order
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RosterRequest"
+      responses:
+        "200":
+          description: Saved
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RosterResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /api/machines/{seat}:
+    put:
+      tags: [Machines]
+      summary: Set one seat's computer name
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/Seat"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/HostnameRequest"
+      responses:
+        "200":
+          description: Saved
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SeatHostnameResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /api/machines/{seat}/fingerprint/reset:
+    post:
+      tags: [Machines]
+      summary: Clear a seat's hardware fingerprint
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/Seat"
+      responses:
+        "200":
+          description: Reset
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SeatResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /api/students:
+    get:
+      tags: [Students]
+      summary: Registered students in the current class
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StudentList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /api/students/{id}:
+    put:
+      tags: [Students]
+      summary: Rename a student
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/StudentId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateStudentRequest"
+      responses:
+        "200":
+          description: Renamed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UpdateStudentResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /api/events:
+    get:
+      tags: [Events]
+      summary: Server-sent events with replay
+      security:
+        - bearerAuth: []
+        - sseToken: []
+      parameters:
+        - name: since
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+      responses:
+        "200":
+          description: Event stream
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+    sseToken:
+      type: apiKey
+      in: query
+      name: token
+  parameters:
+    Seat:
+      name: seat
+      in: path
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 60
+    StudentId:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+  responses:
+    BadRequest:
+      description: Invalid request
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Unauthorized:
+      description: Missing or invalid credentials or code
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Forbidden:
+      description: Teacher account required
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    NotFound:
+      description: Not found
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Conflict:
+      description: Classroom or machine conflict
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    InternalError:
+      description: Internal error
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+            message:
+              type: string
+    Ok:
+      type: object
+      required: [ok]
+      properties:
+        ok:
+          type: boolean
+    Health:
+      type: object
+      required: [status, version, time, uptime, sqlite, clients]
+      properties:
+        status:
+          type: string
+        version:
+          type: string
+        time:
+          type: string
+          format: date-time
+        uptime:
+          type: string
+        sqlite:
+          type: object
+          required: [ok, version]
+          properties:
+            ok:
+              type: boolean
+            version:
+              type: string
+        clients:
+          type: object
+          required: [sessions, sse]
+          properties:
+            sessions:
+              type: integer
+            sse:
+              type: integer
+    ClassStatus:
+      type: object
+      required: [class, lessonActive, lessonTopic, updatedAt]
+      properties:
+        class:
+          type: object
+          required: [id, name]
+          properties:
+            id:
+              type: integer
+            name:
+              type: string
+        lessonActive:
+          type: boolean
+        lessonTopic:
+          type: string
+        updatedAt:
+          type: string
+          format: date-time
+    ClassInfo:
+      type: object
+      required: [id, grade, name, room]
+      properties:
+        id:
+          type: integer
+        grade:
+          type: string
+        name:
+          type: string
+        room:
+          type: string
+        students:
+          type: object
+          additionalProperties:
+            type: string
+        status:
+          type: object
+          additionalProperties:
+            type: string
+    CreateClassRequest:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+        grade:
+          type: string
+        room:
+          type: string
+    UpdateClassRequest:
+      type: object
+      properties:
+        name:
+          type: string
+        grade:
+          type: string
+        room:
+          type: string
+    MachineIdentity:
+      type: object
+      required: [seat, machine, hostname, fingerprint, fingerprintUpdatedAt]
+      properties:
+        seat:
+          type: integer
+        machine:
+          type: string
+        hostname:
+          type: string
+        fingerprint:
+          type: string
+        fingerprintUpdatedAt:
+          type: string
+    MachineList:
+      type: object
+      required: [machines]
+      properties:
+        machines:
+          type: array
+          items:
+            $ref: "#/components/schemas/MachineIdentity"
+    SeatInfo:
+      type: object
+      required: [seat, machine, signedIn]
+      properties:
+        seat:
+          type: integer
+        machine:
+          type: string
+        hostname:
+          type: string
+        fingerprint:
+          type: string
+        fingerprintUpdatedAt:
+          type: string
+        signedIn:
+          type: boolean
+        studentId:
+          type: integer
+        studentName:
+          type: string
+        loginTime:
+          type: string
+    PresenceInfo:
+      type: object
+      required: [classId, className, studentId, studentName, seat, machine, loginTime, occupiedBy]
+      properties:
+        classId:
+          type: integer
+        className:
+          type: string
+        studentId:
+          type: integer
+        studentName:
+          type: string
+        seat:
+          type: integer
+        machine:
+          type: string
+        loginTime:
+          type: string
+        occupiedBy:
+          type: string
+    ClassroomSnapshot:
+      type: object
+      required: [class, seatCount, lessonTopic, lessonActive, updatedAt]
+      properties:
+        class:
+          $ref: "#/components/schemas/ClassInfo"
+        seatCount:
+          type: integer
+        lessonTopic:
+          type: string
+        lessonActive:
+          type: boolean
+        updatedAt:
+          type: string
+          format: date-time
+        classes:
+          type: array
+          items:
+            $ref: "#/components/schemas/ClassInfo"
+        seats:
+          type: array
+          items:
+            $ref: "#/components/schemas/SeatInfo"
+        presence:
+          type: array
+          items:
+            $ref: "#/components/schemas/PresenceInfo"
+        self:
+          $ref: "#/components/schemas/SeatInfo"
+        enrollmentRequests:
+          type: array
+          items:
+            $ref: "#/components/schemas/EnrollmentRequest"
+    EnrollmentRequest:
+      type: object
+      required: [id, hostname, fingerprint, ip, createdAt]
+      properties:
+        id:
+          type: integer
+        hostname:
+          type: string
+        fingerprint:
+          type: string
+        ip:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+    TeacherUser:
+      type: object
+      required: [id, username, displayName]
+      properties:
+        id:
+          type: integer
+        username:
+          type: string
+        displayName:
+          type: string
+    StudentUser:
+      type: object
+      required: [id, name, classId, className, seat, machine, loginTime]
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        classId:
+          type: integer
+        className:
+          type: string
+        seat:
+          type: integer
+        machine:
+          type: string
+        loginTime:
+          type: string
+          format: date-time
+    LoginRequest:
+      type: object
+      required: [role, password]
+      properties:
+        role:
+          type: string
+          enum: [teacher, student]
+        username:
+          type: string
+        password:
+          type: string
+        class:
+          type: string
+        name:
+          type: string
+        seat:
+          type: integer
+        hostname:
+          type: string
+        fingerprint:
+          type: string
+        previous:
+          type: array
+          items:
+            type: string
+    LoginResponse:
+      type: object
+      required: [token, role, user]
+      properties:
+        token:
+          type: string
+        role:
+          type: string
+          enum: [teacher, student]
+        user:
+          oneOf:
+            - $ref: "#/components/schemas/TeacherUser"
+            - $ref: "#/components/schemas/StudentUser"
+        classroom:
+          $ref: "#/components/schemas/ClassroomSnapshot"
+    MeResponse:
+      type: object
+      required: [role, user]
+      properties:
+        role:
+          type: string
+          enum: [teacher, student]
+        user:
+          oneOf:
+            - $ref: "#/components/schemas/TeacherUser"
+            - $ref: "#/components/schemas/StudentUser"
+        classroom:
+          $ref: "#/components/schemas/ClassroomSnapshot"
+    RegisterRequest:
+      type: object
+      required: [code, name, password]
+      properties:
+        code:
+          type: string
+        name:
+          type: string
+          maxLength: 80
+        password:
+          type: string
+          minLength: 4
+        hostname:
+          type: string
+        fingerprint:
+          type: string
+        previous:
+          type: array
+          items:
+            type: string
+    CreateCodeRequest:
+      type: object
+      properties:
+        ttlMinutes:
+          type: integer
+          minimum: 1
+          maximum: 1440
+          default: 15
+    AccessCode:
+      type: object
+      required: [id, kind, code, classId, className, expiresAt, createdAt]
+      properties:
+        id:
+          type: integer
+        kind:
+          type: string
+          enum: [enroll, admin]
+        code:
+          type: string
+        classId:
+          type: integer
+        className:
+          type: string
+        expiresAt:
+          type: string
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+    UpdateClassroomRequest:
+      type: object
+      properties:
+        classId:
+          type: integer
+        className:
+          type: string
+        lessonTopic:
+          type: string
+        seatCount:
+          type: integer
+          minimum: 1
+          maximum: 60
+    RosterRequest:
+      type: object
+      required: [hostnames]
+      properties:
+        hostnames:
+          type: array
+          minItems: 1
+          maxItems: 60
+          items:
+            type: string
+    RosterResponse:
+      type: object
+      required: [ok, count]
+      properties:
+        ok:
+          type: boolean
+        count:
+          type: integer
+    HostnameRequest:
+      type: object
+      required: [hostname]
+      properties:
+        hostname:
+          type: string
+    SeatHostnameResponse:
+      type: object
+      required: [ok, seat, hostname]
+      properties:
+        ok:
+          type: boolean
+        seat:
+          type: integer
+        hostname:
+          type: string
+    SeatResponse:
+      type: object
+      required: [ok, seat]
+      properties:
+        ok:
+          type: boolean
+        seat:
+          type: integer
+    StudentRosterItem:
+      type: object
+      required: [id, name, seat, machine, hostname, createdAt]
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        seat:
+          type: integer
+        machine:
+          type: string
+        hostname:
+          type: string
+        createdAt:
+          type: string
+    StudentList:
+      type: object
+      required: [students]
+      properties:
+        students:
+          type: array
+          items:
+            $ref: "#/components/schemas/StudentRosterItem"
+    UpdateStudentRequest:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+    UpdateStudentResponse:
+      type: object
+      required: [ok, student]
+      properties:
+        ok:
+          type: boolean
+        student:
+          $ref: "#/components/schemas/StudentRosterItem"
