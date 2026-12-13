@@ -1,0 +1,16 @@
+  /* interactions */
+  .inter-grid{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:16px}
+
+  .poll-bar{margin:9px 0}
+  .poll-bar-top{display:flex;justify-content:space-between;font-size:12px;margin-bottom:3px}
+  .poll-bar-track{height:14px;border:1.5px solid var(--line);border-radius:3px;overflow:hidden;background:#fff}
+  .poll-bar-fill{height:100%;background:var(--ink)}
+  .queue-row{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid #e5e5e5;font-size:13px}
+  .queue-row:last-child{border-bottom:0}
+  .queue-row .queue-actions{display:flex;gap:6px;flex:none}
+  .queue-row .queue-actions button{padding:4px 9px;font-size:11px;border-radius:4px}
+  .inline-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
+  .inline-actions button{padding:8px 14px;font-size:13px;border-radius:5px}
+  .switch{display:flex;align-items:center;gap:7px;font-size:13px;cursor:pointer;white-space:nowrap}
+  .switch input{width:15px;height:15px;accent-color:#111;margin:0}
+.poll-bars{margin-top:18px}

@@ -1,0 +1,21 @@
+  /* typing console */
+
+  .typing-config-grid .form-field{margin:0;max-width:none}
+  .typing-session-config{display:flex;gap:14px;align-items:flex-end;flex-wrap:wrap;padding:13px 16px;border-bottom:1px solid #ddd}
+  .typing-session-config .typing-config-grid{flex:1;min-width:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px 14px}
+  .typing-session-config .form-field{display:flex;flex-direction:column;gap:4px}
+  .typing-session-config .form-field>span:first-child{font-size:11px;font-weight:600;letter-spacing:.04em;color:var(--muted)}
+  .typing-session-config .ant-select,.typing-session-config .ant-input-number{width:100%}
+  .typing-session-config .form-field-inline{flex-direction:row;align-items:center;justify-content:space-between}
+  .inline-number{display:flex;align-items:center;gap:6px}
+  .inline-number .ant-input-number{flex:1;min-width:0}
+
+  .typing-results-head{margin-top:18px;padding-top:14px;border-top:1px solid #e5e5e5}
+
+  .typing-table{min-width:0;table-layout:fixed}
+  .typing-table .num{text-align:right;font-variant-numeric:tabular-nums}
+  .typing-table .student{font-weight:600}
+  .typing-table th,.typing-table td{white-space:normal;overflow-wrap:break-word}
+  .typing-table .num{white-space:nowrap}
+
+  .typing-body{min-height:260px!important;font-family:inherit!important;font-size:14px!important;line-height:1.7!important}

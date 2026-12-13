@@ -1,0 +1,37 @@
+  /* ---------- dm ---------- */
+  .dm-bar{
+    min-height:58px;flex:none;display:flex;align-items:center;justify-content:space-between;
+    gap:10px 16px;padding:6px 16px;border-bottom:2px solid var(--line);flex-wrap:wrap;
+  }
+  .dm-body{flex:1;display:flex;flex-direction:column;min-height:0}
+  .dm-messages{
+    flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:10px;
+    padding:24px 28px;
+  }
+  .dm-empty{margin:auto;font-size:14px;color:var(--muted)}
+  .dm-msg{
+    max-width:70%;padding:9px 12px;border:2px solid var(--line);border-radius:8px;
+    font-size:14px;line-height:1.6;white-space:pre-wrap;word-break:break-word;
+  }
+  .dm-msg.teacher{align-self:flex-start}
+  .dm-msg.me{align-self:flex-end;background:var(--soft)}
+  .dm-compose{
+    flex:none;display:flex;gap:10px;padding:14px 28px 8px;border-top:1px solid #ddd;
+  }
+  .dm-compose input{
+    flex:1;min-width:0;padding:11px 12px;border:2px solid var(--line);border-radius:6px;
+    background:#fff;outline:none;font-size:14px;
+  }
+  .dm-send{
+    width:46px;height:44px;flex:none;padding:0;border-radius:6px;
+    display:grid;place-items:center;
+  }
+  .dm-send svg{width:19px;height:19px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linejoin:round}
+  .dm-attach{width:46px;height:44px;flex:none;padding:0;border-radius:6px;display:grid;place-items:center}
+  .dm-attach svg{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+  .dm-msg-time{display:block;font-size:11px;color:var(--muted);margin-top:4px}
+  .compose-file{flex:none;display:flex;align-items:center;gap:8px;padding:6px 28px 0;font-size:12px;color:var(--muted)}
+  .compose-file button{border:0;background:transparent;padding:0;display:grid;place-items:center;color:var(--muted)}
+  .compose-file button:hover{background:transparent;color:var(--ink)}
+  .compose-file svg{width:13px;height:13px}
+  .dm-note{flex:none;padding:0 28px 14px;font-size:12px;color:var(--muted)}

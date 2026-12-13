@@ -1,39 +1,62 @@
-import { App as AntApp, Button, Empty, Input, Select, Tag } from 'antd';
+import { App as AntApp, Button, Empty, Input, Modal, Radio, Segmented, Select, Tag } from 'antd';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { loadDraft, saveDraft } from '../../../shared/draft';
-import { apiMessage } from '../../../shared/errors';
-import { formatTime, pad, prettyJSON } from '../../../shared/format';
+import { apiMessage, errorMessage } from '../../../shared/errors';
+import { formatTime, pad } from '../../../shared/format';
 import { useI18n } from '../../../shared/i18n';
+import type { GuideBlock, GuideResultRow } from '../../../shared/types';
 import { API } from '../api';
 import { useLosRefresh } from '../events';
 import { useTeacherStore } from '../store';
 
-type GuideDraft = { id: number; title: string; status: string; blocks: string } | null;
+type StoredDraft = { id: number; title: string; status: string; blocks: GuideBlock[] | string; advanced?: boolean; json?: string };
+type GuideDraft = { id: number; title: string; status: string; blocks: GuideBlock[]; advanced: boolean; json: string };
 
-const STATUS_LABEL: Record<string, string> = { draft: 'Draft', archived: 'Archived' };
+const STATUS_LABEL: Record<string, string> = { draft: 'ui.common.draft', archived: 'ui.common.published' };
 const DRAFT_KEY = 'los-guide-editor-draft-v1';
+const KINDS = ['text', 'html', 'fill', 'choice'];
+
+function normalize(saved: StoredDraft | null): GuideDraft | null {
+  if (!saved || saved.status !== 'draft') return null;
+  let blocks: GuideBlock[] = [];
+  let advanced = Boolean(saved.advanced);
+  let json = saved.json || '';
+  if (Array.isArray(saved.blocks)) {
+    blocks = saved.blocks;
+  } else if (typeof saved.blocks === 'string') {
+    json = saved.blocks;
+    try {
+      const parsed: unknown = JSON.parse(saved.blocks || '[]');
+      if (Array.isArray(parsed)) blocks = parsed as GuideBlock[];
+      else advanced = true;
+    } catch (_) {
+      advanced = true;
+    }
+  }
+  if (!json) json = JSON.stringify(blocks, null, 2);
+  return { id: saved.id, title: saved.title || '', status: saved.status, blocks, advanced, json };
+}
 
 export default function GuidesPage() {
   const { t } = useI18n();
-  const { message } = AntApp.useApp();
+  const { message, modal } = AntApp.useApp();
   const guides = useTeacherStore((s) => s.guides);
   const classId = useTeacherStore((s) => s.classId);
   const classes = useTeacherStore((s) => s.classes);
+  const lessonActive = useTeacherStore((s) => s.lessonActive);
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState('all');
-  const [draft, setDraftState] = useState<GuideDraft>(() => {
-    const saved = loadDraft<GuideDraft>(DRAFT_KEY);
-    return saved && saved.status === 'draft' ? saved : null;
-  });
-  const setDraft = (value: GuideDraft) => {
+  const [draft, setDraftState] = useState<GuideDraft | null>(() => normalize(loadDraft<StoredDraft>(DRAFT_KEY)));
+  const setDraft = (value: GuideDraft | null) => {
     setDraftState(value);
     saveDraft(DRAFT_KEY, value);
   };
-  const [results, setResults] = useState<any[]>([]);
+  const [results, setResults] = useState<GuideResultRow[]>([]);
   const [note, setNote] = useState('');
   const [publishTarget, setPublishTarget] = useState('class');
   const [publishIds, setPublishIds] = useState<number[]>([]);
-  const currentClass = classes.find((item: any) => Number(item.id) === Number(classId));
+  const [publishOpen, setPublishOpen] = useState(false);
+  const currentClass = classes.find((item) => Number(item.id) === Number(classId));
   const studentOptions = Object.entries(currentClass && currentClass.students ? currentClass.students : {})
     .map(([value, label]) => ({ value: Number(value), label: String(label) }));
   const [busy, setBusy] = useState(false);
@@ -42,7 +65,7 @@ export default function GuidesPage() {
     try {
       const data = await API.listGuides();
       useTeacherStore.setState({ guides: Array.isArray(data.guides) ? data.guides : [] });
-    } catch (err: any) {
+    } catch (err) {
       message.error(apiMessage(err, t, API.base()));
     }
   }
@@ -51,18 +74,18 @@ export default function GuidesPage() {
   useLosRefresh(useCallback((type: string) => {
     if (type !== 'guide.submitted' || !draft || draft.status === 'draft') return;
     API.guideResults(draft.id)
-      .then((data: any) => setResults(Array.isArray(data.results) ? data.results : []))
+      .then((data) => setResults(Array.isArray(data.results) ? data.results : []))
       .catch(() => {});
   }, [draft]));
 
   const rows = useMemo(() => guides
-    .filter((guide: any) => filter === 'all' || guide.status === filter)
-    .filter((guide: any) => !query.trim() || String(guide.title || '').toLowerCase().includes(query.trim().toLowerCase())), [guides, filter, query]);
+    .filter((guide) => filter === 'all' || guide.status === filter)
+    .filter((guide) => !query.trim() || String(guide.title || '').toLowerCase().includes(query.trim().toLowerCase())), [guides, filter, query]);
 
   async function openEditor(id: number) {
     try {
       const guide = await API.getGuide(id);
-      setDraft({ id: guide.id, title: guide.title, status: guide.status, blocks: prettyJSON(guide.blocks) });
+      setDraft(normalize({ id: guide.id, title: guide.title, status: guide.status, blocks: Array.isArray(guide.blocks) ? guide.blocks : [] }));
       setNote('');
       setPublishTarget('class');
       setPublishIds([]);
@@ -71,7 +94,7 @@ export default function GuidesPage() {
         const data = await API.guideResults(id);
         setResults(Array.isArray(data.results) ? data.results : []);
       }
-    } catch (err: any) {
+    } catch (err) {
       message.error(apiMessage(err, t, API.base()));
     }
   }
@@ -79,29 +102,65 @@ export default function GuidesPage() {
   async function createGuide() {
     setBusy(true);
     try {
-      const guide = await API.createGuide({ title: 'Guide ' + (guides.length + 1), blocks: [{ kind: 'text', title: 'Intro', body: 'Hello world' }] });
+      const guide = await API.createGuide({ title: `${t('ui.common.guide')} ${guides.length + 1}`, blocks: [{ kind: 'text', title: t('ui.teacher.guides.kind.text'), body: '' }] });
       await load();
       await openEditor(guide.id);
-    } catch (err: any) {
+    } catch (err) {
       message.error(apiMessage(err, t, API.base()));
     } finally {
       setBusy(false);
     }
   }
 
+  function validateBlocks(blocks: GuideBlock[]): string | null {
+    for (let index = 0; index < blocks.length; index++) {
+      const block = blocks[index] || {};
+      const kind = block.kind || 'text';
+      let error = '';
+      if (!KINDS.includes(kind)) error = t('ui.teacher.guides.validation.kind');
+      else if (kind === 'choice') {
+        const options = Array.isArray(block.options) ? block.options : [];
+        if (options.length < 2) error = t('ui.teacher.guides.validation.needOptions');
+        else {
+          const correct = Number(block.correct);
+          if (!Number.isInteger(correct) || correct < 0 || correct >= options.length) error = t('ui.teacher.guides.validation.correctOption');
+        }
+      } else if (kind === 'fill' && !String(block.answer || '').trim()) {
+        error = t('ui.teacher.guides.validation.fillAnswer');
+      } else if (kind === 'html' && !String(block.html || '').trim()) {
+        error = t('ui.teacher.guides.validation.html');
+      }
+      if (error) return t('ui.teacher.guides.blockError', index + 1, error);
+    }
+    return null;
+  }
+
+  function resolveBlocks(): GuideBlock[] | null {
+    if (!draft) return null;
+    if (!draft.advanced) return draft.blocks;
+    try {
+      const parsed: unknown = JSON.parse(draft.json || '[]');
+      if (!Array.isArray(parsed)) throw new Error(t('ui.teacher.guides.validation.kind'));
+      return parsed as GuideBlock[];
+    } catch (err) {
+      setNote(`${t('ui.teacher.guides.invalidJson')} ${errorMessage(err)}`.trim());
+      return null;
+    }
+  }
+
   async function persistDraft(): Promise<boolean> {
     if (!draft) return false;
-    let blocks;
-    try {
-      blocks = JSON.parse(draft.blocks || '[]');
-    } catch (_) {
-      setNote('Blocks must be valid JSON.');
+    const blocks = resolveBlocks();
+    if (!blocks) return false;
+    const error = validateBlocks(blocks);
+    if (error) {
+      setNote(error);
       return false;
     }
     try {
       await API.updateGuide(draft.id, { title: draft.title.trim(), blocks });
       return true;
-    } catch (err: any) {
+    } catch (err) {
       setNote(apiMessage(err, t, API.base()));
       return false;
     }
@@ -112,7 +171,7 @@ export default function GuidesPage() {
     setBusy(true);
     try {
       if (await persistDraft()) {
-        setNote('Saved.');
+        setNote(t('ui.common.saved'));
         await load();
       }
     } finally {
@@ -120,37 +179,54 @@ export default function GuidesPage() {
     }
   }
 
-  async function publish() {
-    if (!draft) return;
+  function openPublish() {
+    setPublishTarget('class');
+    setPublishIds([]);
+    setPublishOpen(true);
+  }
+
+  async function publish(): Promise<boolean> {
+    if (!draft) return false;
     const ids = publishTarget === 'students' ? publishIds : [];
     if (publishTarget === 'students' && !ids.length) {
-      setNote('Choose at least one student.');
-      return;
+      setNote(t('ui.common.chooseStudent'));
+      return false;
     }
     setBusy(true);
     try {
-      if (draft.status === 'draft' && !(await persistDraft())) return;
+      if (draft.status === 'draft' && !(await persistDraft())) return false;
       await API.publishGuide(draft.id, ids);
+      setPublishOpen(false);
       setDraft(null);
       await load();
-      message.success('Guide published. Moved to archive.');
-    } catch (err: any) {
+      message.success(t('ui.teacher.guides.publishedMessage'));
+      return true;
+    } catch (err) {
       setNote(apiMessage(err, t, API.base()));
+      return false;
     } finally {
       setBusy(false);
     }
   }
 
-  async function remove(id: number) {
-    if (!window.confirm('Delete this guide? Copies already sent to students stay.')) return;
-    try {
-      await API.deleteGuide(id);
-      if (draft && draft.id === id) setDraft(null);
-      await load();
-      message.success('Guide deleted.');
-    } catch (err: any) {
-      message.error(apiMessage(err, t, API.base()));
-    }
+  function remove(id: number) {
+    modal.confirm({
+      title: t('ui.teacher.guides.deleteConfirm'),
+      content: t('ui.teacher.guides.deleteHint'),
+      okText: t('ui.common.delete'),
+      okButtonProps: { danger: true },
+      cancelText: t('ui.common.cancel'),
+      onOk: async () => {
+        try {
+          await API.deleteGuide(id);
+          if (draft && draft.id === id) setDraft(null);
+          await load();
+          message.success(t('ui.teacher.guides.deletedMessage'));
+        } catch (err) {
+          message.error(apiMessage(err, t, API.base()));
+        }
+      }
+    });
   }
 
   async function clone(id: number) {
@@ -158,9 +234,162 @@ export default function GuidesPage() {
       const copy = await API.cloneGuide(id);
       await load();
       await openEditor(copy.id);
-    } catch (err: any) {
+    } catch (err) {
       message.error(apiMessage(err, t, API.base()));
     }
+  }
+
+  function patchBlock(index: number, patch: GuideBlock) {
+    if (!draft) return;
+    const blocks = draft.blocks.slice();
+    blocks[index] = { ...blocks[index], ...patch };
+    setDraft({ ...draft, blocks });
+  }
+
+  function changeKind(index: number, kind: string) {
+    if (!draft) return;
+    const block: GuideBlock = { ...draft.blocks[index], kind };
+    if (kind === 'choice') {
+      if (!Array.isArray(block.options) || block.options.length < 2) block.options = ['', ''];
+      const options = block.options;
+      if (!Number.isInteger(block.correct) || Number(block.correct) < 0 || Number(block.correct) >= options.length) block.correct = 0;
+    }
+    if (kind === 'fill' && typeof block.answer !== 'string') block.answer = '';
+    if (kind === 'html') {
+      block.html = block.html || '';
+      block.css = block.css || '';
+      block.js = block.js || '';
+    }
+    patchBlock(index, block);
+  }
+
+  function moveBlock(index: number, delta: number) {
+    if (!draft) return;
+    const target = index + delta;
+    if (target < 0 || target >= draft.blocks.length) return;
+    const blocks = draft.blocks.slice();
+    const [item] = blocks.splice(index, 1);
+    if (!item) return;
+    blocks.splice(target, 0, item);
+    setDraft({ ...draft, blocks });
+  }
+
+  function removeBlock(index: number) {
+    if (!draft) return;
+    setDraft({ ...draft, blocks: draft.blocks.filter((_, i) => i !== index) });
+  }
+
+  function addBlock() {
+    if (!draft) return;
+    setDraft({ ...draft, blocks: draft.blocks.concat({ kind: 'text', title: '', body: '' }) });
+  }
+
+  function toggleAdvanced() {
+    if (!draft) return;
+    if (!draft.advanced) {
+      setDraft({ ...draft, advanced: true, json: JSON.stringify(draft.blocks, null, 2) });
+      return;
+    }
+    try {
+      const parsed: unknown = JSON.parse(draft.json || '[]');
+      if (!Array.isArray(parsed)) throw new Error('array');
+      setDraft({ ...draft, advanced: false, blocks: parsed as GuideBlock[] });
+      setNote('');
+    } catch (_) {
+      setNote(t('ui.teacher.guides.invalidJson'));
+    }
+  }
+
+  function renderBlockFields(block: GuideBlock, index: number, readonly: boolean) {
+    const kind = block.kind || 'text';
+    return (
+      <div className="block-fields">
+        <div className="form-field">
+          <label>{t('ui.teacher.guides.blockTitle')}</label>
+          <Input disabled={readonly} value={block.title || ''} onChange={(event) => patchBlock(index, { title: event.target.value })} />
+        </div>
+        {kind === 'text' ? (
+          <div className="form-field">
+            <label>{t('ui.teacher.guides.text')}</label>
+            <Input.TextArea disabled={readonly} rows={3} value={block.body || ''} onChange={(event) => patchBlock(index, { body: event.target.value })} />
+          </div>
+        ) : null}
+        {kind === 'fill' ? (
+          <>
+            <div className="form-field">
+              <label>{t('ui.teacher.guides.prompt')}</label>
+              <Input.TextArea disabled={readonly} rows={2} value={block.prompt || ''} onChange={(event) => patchBlock(index, { prompt: event.target.value })} />
+            </div>
+            <div className="form-field">
+              <label>{t('ui.teacher.guides.fillAnswer')}</label>
+              <Input disabled={readonly} value={block.answer || ''} onChange={(event) => patchBlock(index, { answer: event.target.value })} />
+            </div>
+          </>
+        ) : null}
+        {kind === 'choice' ? (
+          <>
+            <div className="form-field">
+              <label>{t('ui.teacher.guides.prompt')}</label>
+              <Input.TextArea disabled={readonly} rows={2} value={block.prompt || ''} onChange={(event) => patchBlock(index, { prompt: event.target.value })} />
+            </div>
+            <div className="form-field">
+              <label>{t('ui.teacher.guides.options')}</label>
+              {(Array.isArray(block.options) ? block.options : []).map((option: string, optionIndex: number) => (
+                <div className="option-row" key={optionIndex}>
+                  <Radio
+                    checked={Number(block.correct) === optionIndex}
+                    disabled={readonly}
+                    onChange={() => patchBlock(index, { correct: optionIndex })}
+                  >
+                    {t('ui.teacher.guides.correctOption')}
+                  </Radio>
+                  <Input
+                    disabled={readonly}
+                    value={option}
+                    onChange={(event) => {
+                      const options = (block.options || []).slice();
+                      options[optionIndex] = event.target.value;
+                      patchBlock(index, { options });
+                    }}
+                  />
+                  {!readonly && (block.options || []).length > 2 ? (
+                    <Button
+                      size="small"
+                      danger
+                      onClick={() => {
+                        const options = (block.options || []).filter((_: string, i: number) => i !== optionIndex);
+                        patchBlock(index, { options, correct: Math.min(Number(block.correct) || 0, options.length - 1) });
+                      }}
+                    >
+                      −
+                    </Button>
+                  ) : null}
+                </div>
+              ))}
+              {!readonly ? (
+                <Button type="link" onClick={() => patchBlock(index, { options: (block.options || []).concat('') })}>+ {t('ui.teacher.guides.addOption')}</Button>
+              ) : null}
+            </div>
+          </>
+        ) : null}
+        {kind === 'html' ? (
+          <>
+            <div className="form-field">
+              <label>{t('ui.teacher.guides.html')}</label>
+              <Input.TextArea disabled={readonly} rows={5} value={block.html || ''} onChange={(event) => patchBlock(index, { html: event.target.value })} />
+            </div>
+            <div className="form-field">
+              <label>{t('ui.teacher.guides.css')}</label>
+              <Input.TextArea disabled={readonly} rows={3} value={block.css || ''} onChange={(event) => patchBlock(index, { css: event.target.value })} />
+            </div>
+            <div className="form-field">
+              <label>{t('ui.teacher.guides.js')}</label>
+              <Input.TextArea disabled={readonly} rows={3} value={block.js || ''} onChange={(event) => patchBlock(index, { js: event.target.value })} />
+            </div>
+          </>
+        ) : null}
+      </div>
+    );
   }
 
   if (draft) {
@@ -168,65 +397,127 @@ export default function GuidesPage() {
     return (
       <section className="page active">
         <header className="guide-editor-bar">
-          <Button type="link" onClick={() => setDraft(null)}>← All guides</Button>
+          <Button type="link" onClick={() => setDraft(null)}>← {t('ui.teacher.guides.allGuides')}</Button>
           <div className="guide-editor-meta">
-            <Tag color={draft.status === 'archived' ? 'green' : undefined}>{STATUS_LABEL[draft.status] || 'Draft'}</Tag>
-            {draft.status !== 'draft' ? <Button onClick={() => clone(draft.id)}>Clone as draft</Button> : null}
+            <Tag {...(draft.status === 'archived' ? { color: 'green' } : {})}>{t(STATUS_LABEL[draft.status] || 'ui.common.draft')}</Tag>
+            {readonly ? <Button onClick={() => clone(draft.id)}>{t('ui.teacher.guides.cloneAsDraft')}</Button> : null}
           </div>
         </header>
         <div className="editor-scroll">
           <article className="editor-paper">
-            <h2>{draft.title || 'Guide'}</h2>
-            <div className="form-field"><label>Title</label><Input disabled={readonly} value={draft.title} onChange={(event) => setDraft({ ...draft, title: event.target.value })} /></div>
-            <div className="form-field"><label>Blocks (JSON array)</label><Input.TextArea disabled={readonly} rows={14} value={draft.blocks} onChange={(event) => setDraft({ ...draft, blocks: event.target.value })} /></div>
+            <div className="form-field">
+              <label>{t('ui.common.title')}</label>
+              <Input disabled={readonly} value={draft.title} onChange={(event) => setDraft({ ...draft, title: event.target.value })} />
+            </div>
+
+            {draft.advanced ? (
+              <div className="form-field">
+                <label>{t('ui.teacher.guides.advancedJson')}</label>
+                <p className="hint">{t('ui.teacher.guides.jsonHint')}</p>
+                <Input.TextArea disabled={readonly} rows={14} value={draft.json} onChange={(event) => setDraft({ ...draft, json: event.target.value })} />
+              </div>
+            ) : (
+              <div className="block-list">
+                {draft.blocks.map((block, index) => (
+                  <section className="block-card" key={index}>
+                    <header className="block-head">
+                      <strong>{index + 1}</strong>
+                      <Select
+                        disabled={readonly}
+                        value={block.kind || 'text'}
+                        onChange={(value) => changeKind(index, value)}
+                        options={KINDS.map((kind) => ({ value: kind, label: t(`ui.teacher.guides.kind.${kind}`) }))}
+                        style={{ width: 160 }}
+                      />
+                      {!readonly ? (
+                        <div className="block-actions">
+                          <Button size="small" disabled={index === 0} onClick={() => moveBlock(index, -1)} aria-label={t('ui.teacher.guides.moveUp')}>↑</Button>
+                          <Button size="small" disabled={index === draft.blocks.length - 1} onClick={() => moveBlock(index, 1)} aria-label={t('ui.teacher.guides.moveDown')}>↓</Button>
+                          <Button size="small" danger onClick={() => removeBlock(index)} aria-label={t('ui.teacher.guides.removeBlock')}>×</Button>
+                        </div>
+                      ) : null}
+                    </header>
+                    {renderBlockFields(block, index, readonly)}
+                  </section>
+                ))}
+                {!draft.blocks.length ? <p className="hint">{t('ui.teacher.guides.noBlocks')}</p> : null}
+                {!readonly ? <Button onClick={addBlock}>+ {t('ui.teacher.guides.addBlock')}</Button> : null}
+              </div>
+            )}
+
+            {!readonly ? (
+              <Segmented
+                value={draft.advanced ? 'json' : 'blocks'}
+                onChange={(value) => { if ((value === 'json') !== draft.advanced) toggleAdvanced(); }}
+                options={[
+                  { value: 'blocks', label: t('ui.teacher.guides.blocksTitle') },
+                  { value: 'json', label: t('ui.teacher.guides.advancedJson') }
+                ]}
+              />
+            ) : null}
+
             {readonly ? (
               <div className="form-field">
-                <label>Results</label>
+                <label>{t('ui.teacher.guides.results')}</label>
                 <div className="table-wrap">
                   <table className="record-table manage-table">
-                    <thead><tr><th>Student</th><th className="rank">Seat</th><th>Progress</th><th>Submitted</th></tr></thead>
+                    <thead><tr><th>{t('ui.teacher.guides.student')}</th><th className="rank">{t('ui.common.seat')}</th><th>{t('ui.teacher.guides.progress')}</th><th>{t('ui.teacher.guides.submitted')}</th></tr></thead>
                     <tbody>
-                      {results.map((row: any) => (
+                      {results.map((row) => (
                         <tr key={`${row.assignmentId}-${row.studentId}`}>
                           <td>{row.studentName}</td>
                           <td className="rank">{pad(row.seat)}</td>
-                          <td>{row.completed ? 'Completed' : `${row.blockIndex} / ${row.blockCount}`}</td>
-                          <td>{row.submittedAt ? formatTime(row.submittedAt) : 'Not submitted'}</td>
+                          <td>{row.completed ? t('ui.common.completed') : `${row.blockIndex} / ${row.blockCount}`}</td>
+                          <td>{row.submittedAt ? formatTime(row.submittedAt) : t('ui.teacher.guides.notSubmitted')}</td>
                         </tr>
                       ))}
-                      {!results.length ? <tr><td colSpan={4} className="hint">No assignments yet.</td></tr> : null}
+                      {!results.length ? <tr><td colSpan={4} className="hint">{t('ui.teacher.guides.noAssignments')}</td></tr> : null}
                     </tbody>
                   </table>
                 </div>
               </div>
-            ) : null}
-            <div className="form-field">
-              <label>Publish target</label>
-              <Select
-                value={publishTarget}
-                onChange={setPublishTarget}
-                options={[{ value: 'class', label: 'Whole class' }, { value: 'students', label: 'Selected students' }]}
-              />
-            </div>
-            <div className="form-field">
-              <label>Students</label>
-              <Select
-                mode="multiple"
-                disabled={publishTarget !== 'students'}
-                value={publishIds}
-                onChange={setPublishIds}
-                options={studentOptions}
-                placeholder={studentOptions.length ? 'Choose students' : 'No students in this class'}
-              />
-            </div>
-            <div className="inline-actions">
-              <Button type="primary" loading={busy} disabled={readonly} onClick={save}>Save</Button>
-              <Button loading={busy} disabled={readonly} onClick={publish}>Publish</Button>
-              <Button danger onClick={() => remove(draft.id)}>Delete</Button>
-            </div>
+            ) : (
+              <>
+                <div className="inline-actions">
+                  <Button type="primary" loading={busy} onClick={save}>{t('ui.common.save')}</Button>
+                  <Button loading={busy} disabled={!lessonActive} onClick={openPublish}>{t('ui.teacher.guides.publish')}</Button>
+                </div>
+                {!lessonActive ? <p className="hint">{t('ui.teacher.guides.startLessonToPublish')}</p> : null}
+              </>
+            )}
             <div className="settings-note">{note}</div>
           </article>
         </div>
+
+        <Modal
+          open={publishOpen}
+          title={t('ui.teacher.guides.publish')}
+          okText={t('ui.teacher.guides.publish')}
+          cancelText={t('ui.common.cancel')}
+          confirmLoading={busy}
+          onCancel={() => setPublishOpen(false)}
+          onOk={() => { publish(); }}
+        >
+          <div className="form-field">
+            <label>{t('ui.teacher.guides.publishMethod')}</label>
+            <Radio.Group value={publishTarget} onChange={(event) => setPublishTarget(event.target.value)}>
+              <Radio value="class">{t('ui.teacher.guides.wholeClass')}</Radio>
+              <Radio value="students">{t('ui.teacher.guides.selectedStudents')}</Radio>
+            </Radio.Group>
+          </div>
+          {publishTarget === 'students' ? (
+            <div className="form-field">
+              <label>{t('ui.common.chooseStudents')}</label>
+              <Select
+                mode="multiple"
+                value={publishIds}
+                onChange={setPublishIds}
+                options={studentOptions}
+                placeholder={studentOptions.length ? t('ui.common.chooseStudents') : t('ui.common.noStudentsInClass')}
+              />
+            </div>
+          ) : null}
+        </Modal>
       </section>
     );
   }
@@ -234,40 +525,39 @@ export default function GuidesPage() {
   return (
     <section className="page active">
       <header className="page-bar">
-        <div className="page-bar-left"><h1>Guides</h1><span className="muted">Content library</span></div>
-        <div className="page-bar-actions"><Button type="primary" loading={busy} onClick={createGuide}>New guide</Button></div>
+        <div className="page-bar-left"><h1>{t('ui.teacher.guides.title')}</h1></div>
+        <div className="page-bar-actions"><Button type="primary" loading={busy} onClick={createGuide}>{t('ui.teacher.guides.newGuide')}</Button></div>
       </header>
       <div className="page-scroll">
         <div className="doc-toolbar">
-          <Input.Search allowClear value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search guides" style={{ maxWidth: 300 }} />
+          <Input.Search allowClear value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t('ui.teacher.guides.search')} style={{ maxWidth: 300 }} />
           <div className="filters">
             {['all', 'draft', 'archived'].map((value) => (
               <Button key={value} type={filter === value ? 'primary' : 'default'} onClick={() => setFilter(value)}>
-                {value === 'all' ? 'All' : value === 'draft' ? 'Draft' : 'Archive'}
+                {value === 'all' ? t('ui.common.all') : t(value === 'draft' ? 'ui.common.draft' : 'ui.common.published')}
               </Button>
             ))}
           </div>
         </div>
-        <p className="doc-note">Publishing requires an active lesson. A published guide moves to the archive; student copies are snapshots and stay readable after the original is edited or deleted.</p>
         <div className="doc-list">
-          <div className="doc-head"><span /><span>Guide</span><span>Status</span><span>Edited</span><span>Actions</span></div>
-          {rows.map((guide: any) => (
+          <div className="doc-head"><span /><span>{t('ui.common.guide')}</span><span>{t('ui.common.status')}</span><span>{t('ui.common.updated')}</span><span>{t('ui.common.actions')}</span></div>
+          {rows.map((guide) => (
             <div className="doc-row" key={guide.id}>
-              <span className="doc-icon">GUIDE</span>
+              <span className="doc-icon">{t('ui.common.guide')}</span>
               <div className="doc-main">
                 <strong>{guide.title}</strong>
-                <span>{guide.blockCount} block{guide.blockCount === 1 ? '' : 's'} · v{guide.version}</span>
+                <span>{t('ui.teacher.guides.blockCount', guide.blockCount, guide.version)}</span>
               </div>
-              <Tag color={guide.status === 'archived' ? 'green' : undefined}>{STATUS_LABEL[guide.status] || 'Draft'}</Tag>
+              <Tag {...(guide.status === 'archived' ? { color: 'green' } : {})}>{t(STATUS_LABEL[guide.status] || 'ui.common.draft')}</Tag>
               <span className="doc-updated">{formatTime(guide.updatedAt)}</span>
               <div className="doc-actions">
-                <Button size="small" onClick={() => openEditor(guide.id)}>Open</Button>
-                {guide.status !== 'draft' ? <Button size="small" onClick={() => clone(guide.id)}>Clone</Button> : null}
-                <Button size="small" danger onClick={() => remove(guide.id)}>Delete</Button>
+                <Button size="small" onClick={() => openEditor(guide.id)}>{t('ui.common.open')}</Button>
+                {guide.status !== 'draft' ? <Button size="small" onClick={() => clone(guide.id)}>{t('ui.teacher.guides.cloneAsDraft')}</Button> : null}
+                <Button size="small" danger onClick={() => remove(guide.id)}>{t('ui.common.delete')}</Button>
               </div>
             </div>
           ))}
-          {!rows.length ? <Empty description="No guides in this view." /> : null}
+          {!rows.length ? <Empty description={t('ui.teacher.guides.noGuides')} /> : null}
         </div>
       </div>
     </section>

@@ -5,7 +5,8 @@ export type Lang = 'en' | 'zh-CN';
 
 const LANG_KEY = 'los-lang';
 const MESSAGES = LOS_I18N.messages as Record<string, Record<string, string>>;
-const EN = MESSAGES.en || {};
+const EN = MESSAGES['en'] || {};
+const EN_BY_TEXT: Record<string, string> = Object.fromEntries(Object.entries(EN).map(([key, text]) => [text, key]));
 
 export function readLang(): Lang {
   try {
@@ -17,7 +18,9 @@ export function readLang(): Lang {
 
 export function translate(lang: Lang, key: string): string {
   const dict = MESSAGES[lang] || EN;
-  return dict[key] || EN[key] || key;
+  const resolved = key in EN ? key : EN_BY_TEXT[key];
+  if (!resolved) return key;
+  return dict[resolved] || EN[resolved] || key;
 }
 
 export type Translate = (key: MessageKey | (string & {}), ...args: unknown[]) => string;

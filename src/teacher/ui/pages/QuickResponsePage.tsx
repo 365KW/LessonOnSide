@@ -1,4 +1,4 @@
-import { App as AntApp, Button, Empty, Input, InputNumber, Radio, Tag } from 'antd';
+import { App as AntApp, Button, Checkbox, Empty, Input, InputNumber, Tag } from 'antd';
 import { useCallback, useEffect, useState } from 'react';
 import { apiMessage } from '../../../shared/errors';
 import { useI18n } from '../../../shared/i18n';
@@ -20,7 +20,7 @@ export default function QuickResponsePage() {
     try {
       const data = await API.quickResponse();
       useTeacherStore.setState({ quickResponse: data.response || null });
-    } catch (err: any) {
+    } catch (err) {
       setNote(apiMessage(err, t, API.base()));
     }
   }
@@ -45,7 +45,7 @@ export default function QuickResponsePage() {
   const counts = (quickResponse && quickResponse.counts) || [];
   const total = counts.reduce((sum: number, value: number) => sum + value, 0);
   const answers = (quickResponse && quickResponse.answers) || [];
-  const remaining = live ? Math.max(0, Math.ceil((Date.parse(quickResponse.endsAt) - now) / 1000)) : 0;
+  const remaining = live && quickResponse ? Math.max(0, Math.ceil((Date.parse(quickResponse.endsAt) - now) / 1000)) : 0;
 
   function setOption(index: number, value: string) {
     const options = draft.options.slice();
@@ -55,7 +55,7 @@ export default function QuickResponsePage() {
 
   function removeOption(index: number) {
     if (draft.options.length <= 2) {
-      message.warning('Keep at least two options.');
+      message.warning(t('ui.teacher.quick.keepTwo'));
       return;
     }
     const options = draft.options.filter((_, i) => i !== index);
@@ -65,19 +65,25 @@ export default function QuickResponsePage() {
 
   function addOption() {
     if (draft.options.length >= 6) {
-      message.warning('Use at most six options.');
+      message.warning(t('ui.teacher.quick.maxSix'));
       return;
     }
     setQuickDraft({ options: draft.options.concat('') });
   }
 
+  const invalid = !draft.question.trim() || draft.options.some((option) => !option.trim());
+
   async function start() {
+    if (invalid) {
+      message.warning(t('ui.teacher.quick.emptyForm'));
+      return;
+    }
     try {
-      const data = await API.startQuickResponse({ question: draft.question, options: draft.options, correctIndex: draft.correct, durationSeconds: draft.seconds });
+      const data = await API.startQuickResponse({ question: draft.question.trim(), options: draft.options.map((option) => option.trim()), correctIndex: draft.correct, durationSeconds: draft.seconds });
       useTeacherStore.setState({ quickResponse: data.response });
       setNote('');
-      message.success('Quick response started.');
-    } catch (err: any) {
+      message.success(t('ui.teacher.quick.started'));
+    } catch (err) {
       setNote(apiMessage(err, t, API.base()));
     }
   }
@@ -87,7 +93,7 @@ export default function QuickResponsePage() {
     try {
       const data = await API.endQuickResponse(quickResponse.id);
       useTeacherStore.setState({ quickResponse: data.response });
-    } catch (err: any) {
+    } catch (err) {
       setNote(apiMessage(err, t, API.base()));
     }
   }
@@ -96,44 +102,64 @@ export default function QuickResponsePage() {
     <section className="page active">
       <header className="page-bar">
         <div className="page-bar-left">
-          <h1>Quick response</h1>
-          <Tag color={live ? 'green' : undefined}>{!quickResponse ? 'Idle' : live ? 'Live' : 'Ended'}</Tag>
+          <h1>{t('ui.common.quickResponse')}</h1>
+          <Tag {...(live ? { color: 'green' } : {})}>{t(!quickResponse ? 'ui.common.idle' : live ? 'ui.common.live' : 'ui.common.ended')}</Tag>
           <span className="muted">{live ? `${remaining}s` : ''}</span>
         </div>
       </header>
       <div className="page-scroll">
         <div className="inter-grid">
           <section className="card">
-            <div className="card-head"><h3>Question</h3></div>
+            <div className="card-head"><h2>{t('ui.teacher.quick.question')}</h2></div>
             <div className="form-field">
-              <label>Question</label>
-              <Input value={draft.question} onChange={(event) => setQuickDraft({ question: event.target.value })} placeholder="Question" />
+              <label>{t('ui.teacher.quick.question')}</label>
+              <Input value={draft.question} onChange={(event) => setQuickDraft({ question: event.target.value })} placeholder={t('ui.teacher.quick.question')} />
             </div>
             <div className="form-field">
-              <label>Options</label>
-              <div>
+              <label>{t('ui.teacher.quick.options')}</label>
+              <div className="question-options">
+                <div className="question-option question-option-head">
+                  <span>#</span>
+                  <span>{t('ui.teacher.testing.optionText')}</span>
+                  <span>{t('ui.teacher.testing.correctAnswer')}</span>
+                  <span />
+                </div>
                 {draft.options.map((option, index) => (
-                  <div className="poll-opt-row" key={index}>
-                    <Radio checked={draft.correct === index} onChange={() => setQuickDraft({ correct: index })} title="Correct option" />
-                    <Input value={option} onChange={(event) => setOption(index, event.target.value)} placeholder="Option" />
-                    <Button onClick={() => removeOption(index)} aria-label="Remove option">−</Button>
+                  <div className={`question-option${draft.correct === index ? ' correct' : ''}`} key={index}>
+                    <span className="option-id">{index + 1}</span>
+                    <Input value={option} onChange={(event) => setOption(index, event.target.value)} placeholder={t('ui.teacher.quick.option')} />
+                    <Checkbox
+                      checked={draft.correct === index}
+                      onChange={(event) => { if (event.target.checked) setQuickDraft({ correct: index }); }}
+                      aria-label={t('ui.common.correct')}
+                    />
+                    {draft.options.length > 2 ? (
+                      <Button
+                        size="small"
+                        danger
+                        onClick={() => removeOption(index)}
+                        aria-label={t('ui.teacher.quick.removeOption')}
+                      >
+                        ×
+                      </Button>
+                    ) : <span />}
                   </div>
                 ))}
               </div>
-              <Button type="link" onClick={addOption}>+ Add option</Button>
+              <Button type="link" onClick={addOption}>+ {t('ui.teacher.quick.addOption')}</Button>
             </div>
             <div className="form-field">
-              <label>Seconds</label>
+              <label>{t('ui.teacher.quick.seconds')}</label>
               <InputNumber min={5} max={300} value={draft.seconds} onChange={(value) => setQuickDraft({ seconds: Number(value) || 20 })} />
             </div>
             <div className="inline-actions">
-              <Button type="primary" onClick={start}>{live ? 'Restart' : 'Start'}</Button>
-              <Button disabled={!live} onClick={end}>End now</Button>
+              <Button type="primary" onClick={start} disabled={invalid}>{live ? t('ui.teacher.quick.restart') : t('ui.teacher.quick.start')}</Button>
+              <Button disabled={!live} onClick={end}>{t('ui.teacher.quick.endNow')}</Button>
             </div>
             <div className="settings-note">{note}</div>
           </section>
           <section className="card">
-            <div className="card-head"><h3>Results</h3><span className="muted">{quickResponse ? `${total} answer${total === 1 ? '' : 's'}` : ''}</span></div>
+            <div className="card-head"><h2>{t('ui.teacher.quick.results')}</h2><span className="muted">{quickResponse ? t('ui.teacher.quick.answerCount', total) : ''}</span></div>
             <div className="poll-bars">
               {quickResponse ? quickResponse.options.map((option: string, index: number) => {
                 const votes = counts[index] || 0;
@@ -145,13 +171,13 @@ export default function QuickResponsePage() {
                     <div className="poll-bar-track"><div className="poll-bar-fill" style={{ width: `${percent}%` }} /></div>
                   </div>
                 );
-              }) : <Empty description="No quick response yet." />}
+              }) : <Empty description={t('ui.teacher.quick.noResponse')} />}
             </div>
             <div>
-              {quickResponse && quickResponse.status === 'ended' ? answers.map((answer: any, index: number) => (
+              {quickResponse && quickResponse.status === 'ended' ? answers.map((answer, index) => (
                 <div className="queue-row" key={index}>
                   <span>{answer.studentName}</span>
-                  <span className="muted">{quickResponse.options[answer.optionIndex] || ''} · {answer.correct === 1 ? 'Correct' : 'Wrong'}</span>
+                  <span className="muted">{quickResponse.options[answer.optionIndex] || ''} · {answer.correct === 1 ? t('ui.common.correct') : t('ui.common.wrong')}</span>
                 </div>
               )) : null}
             </div>

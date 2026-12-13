@@ -411,11 +411,6 @@ func (s *Server) handlePublishGuide(w http.ResponseWriter, r *http.Request, sess
 		writeError(w, http.StatusInternalServerError, "internal_error", "Could not publish the guide.")
 		return
 	}
-	if !state.LessonActive {
-		writeError(w, http.StatusConflict, "lesson_inactive", "Start the lesson before publishing content.")
-		return
-	}
-
 	tx, err := s.db.BeginTx(r.Context(), nil)
 	if err != nil {
 		slog.Error("publish guide tx", "error", err)

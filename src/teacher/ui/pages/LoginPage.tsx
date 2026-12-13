@@ -22,11 +22,11 @@ export default function LoginPage() {
   async function submit() {
     if (busy) return;
     if (!password) {
-      setNote(t('Enter password.'));
+      setNote(t('ui.common.enterPassword'));
       return;
     }
     setBusy(true);
-    setNote(t('Signing in…'));
+    setNote(t('ui.common.signingIn'));
     try {
       const data = await API.login('teacher', password);
       API.store(data.token);
@@ -34,7 +34,7 @@ export default function LoginPage() {
       setLoggedIn(true);
       applyClassroom(await API.classroom());
       navigate('/classroom', { replace: true });
-    } catch (err: any) {
+    } catch (err) {
       API.clear();
       setLoggedIn(false);
       setNote(apiMessage(err, t, API.base()));
@@ -47,7 +47,7 @@ export default function LoginPage() {
   return (
     <section className="login-screen">
       <header className="login-head">
-        <button className="login-logo" type="button" onClick={() => setSettingsOpen(true)} title={t('Settings')} aria-label={t('Settings')}>
+        <button className="login-logo" type="button" onClick={() => setSettingsOpen(true)} title={t('ui.common.settings')} aria-label={t('ui.common.settings')}>
           <GearIcon width={18} height={18} />
         </button>
       </header>
@@ -55,17 +55,17 @@ export default function LoginPage() {
         <div className="login-panel">
           <div className="login-icon">LessonOnSide</div>
           <Form onFinish={submit} layout="vertical">
-            <Form.Item label={t('Password')}>
+            <Form.Item label={t('ui.common.password')}>
               <Input.Password
                 value={password}
                 onChange={(event) => setPassword(event.target.value)}
-                placeholder={t('Password')}
+                placeholder={t('ui.common.password')}
                 autoComplete="current-password"
                 autoFocus
               />
             </Form.Item>
             <div className="login-actions">
-              <Button type="primary" htmlType="submit" loading={busy}>{t('Log in')}</Button>
+              <Button type="primary" htmlType="submit" loading={busy}>{t('ui.common.logIn')}</Button>
             </div>
             <div className="login-note">{note}</div>
           </Form>
@@ -73,19 +73,23 @@ export default function LoginPage() {
       </div>
 
       <Modal
-        title={t('Settings')}
+        title={t('ui.common.settings')}
         open={settingsOpen}
         onCancel={() => setSettingsOpen(false)}
-        footer={<Button onClick={() => setSettingsOpen(false)}>{t('Done')}</Button>}
+        width={600}
+        footer={<Button onClick={() => setSettingsOpen(false)}>{t('ui.common.done')}</Button>}
       >
-        <div className="settings-row">
-          <div><strong>{t('Language')}</strong><p>{t('Interface language.')}</p></div>
-          <Select
-            value={lang}
-            onChange={(value) => setLang(value)}
-            options={[{ value: 'zh-CN', label: '中文' }, { value: 'en', label: 'English' }]}
-            style={{ width: 160 }}
-          />
+        <div className="settings-body">
+          <div className="settings-group">
+            <div className="settings-row">
+              <strong>{t('ui.common.language')}</strong>
+              <Select
+                value={lang}
+                onChange={(value) => setLang(value)}
+                options={[{ value: 'zh-CN', label: '中文' }, { value: 'en', label: 'English' }]}
+              />
+            </div>
+          </div>
         </div>
       </Modal>
     </section>

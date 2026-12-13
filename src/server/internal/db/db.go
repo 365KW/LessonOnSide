@@ -189,13 +189,12 @@ func seed(ctx context.Context, database *sql.DB) error {
 		}
 	}
 
-	// Seat count and layout belong to the classroom, not to a class.
 	if _, err := tx.ExecContext(ctx,
-		`INSERT OR IGNORE INTO app_setting(key, value) VALUES ('seat_count', '60')`); err != nil {
+		`INSERT OR IGNORE INTO app_setting(key, value) VALUES ('seat_columns', '10')`); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx,
-		`INSERT OR IGNORE INTO app_setting(key, value) VALUES ('seat_columns', '10')`); err != nil {
+		`INSERT OR IGNORE INTO app_setting(key, value) VALUES ('seat_rows', '6')`); err != nil {
 		return err
 	}
 

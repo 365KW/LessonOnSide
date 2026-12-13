@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"runtime/debug"
 	"strings"
 	"sync"
@@ -18,13 +19,14 @@ import (
 
 // Server serves the classroom daemon HTTP API.
 type Server struct {
-	db      *sql.DB
-	hub     *Hub
-	mux     *http.ServeMux
-	handler http.Handler
-	started time.Time
-	version string
-	login   *loginLimiter
+	db          *sql.DB
+	hub         *Hub
+	mux         *http.ServeMux
+	handler     http.Handler
+	started     time.Time
+	version     string
+	login       *loginLimiter
+	homeworkDir string
 }
 
 type loginLimiter struct {
@@ -63,14 +65,22 @@ func (l *loginLimiter) reset(key string) {
 }
 
 // New wires routes and middleware around the database.
-func New(database *sql.DB, version string) *Server {
+func New(database *sql.DB, version, dbPath string) *Server {
+	if strings.TrimSpace(dbPath) == "" {
+		dbPath = "data/losd.db"
+	}
+	absDB, err := filepath.Abs(dbPath)
+	if err != nil {
+		absDB = dbPath
+	}
 	s := &Server{
-		db:      database,
-		hub:     NewHub(),
-		mux:     http.NewServeMux(),
-		started: time.Now(),
-		version: version,
-		login:   &loginLimiter{hits: make(map[string][]time.Time), window: time.Minute, limit: 10},
+		db:          database,
+		hub:         NewHub(),
+		mux:         http.NewServeMux(),
+		started:     time.Now(),
+		version:     version,
+		login:       &loginLimiter{hits: make(map[string][]time.Time), window: time.Minute, limit: 10},
+		homeworkDir: filepath.Join(filepath.Dir(absDB), "homework"),
 	}
 	s.routes()
 	s.handler = recoverer(cors(logger(s.mux)))
@@ -96,6 +106,7 @@ func (s *Server) routes() {
 	s.mux.Handle("POST /api/codes/{id}/revoke", s.authed(s.handleRevokeCode))
 
 	s.mux.Handle("GET /api/students", s.authed(s.handleStudents))
+	s.mux.Handle("GET /api/students/{id}/history", s.authed(s.handleStudentHistory))
 	s.mux.Handle("PUT /api/students/{id}", s.authed(s.handleUpdateStudent))
 	s.mux.Handle("PUT /api/students/{id}/placement", s.authed(s.handleStudentPlacement))
 	s.mux.Handle("DELETE /api/students/{id}", s.authed(s.handleDeleteStudent))
@@ -116,6 +127,8 @@ func (s *Server) routes() {
 	s.mux.Handle("PUT /api/classes/{id}", s.authed(s.handleUpdateClass))
 	s.mux.Handle("DELETE /api/classes/{id}", s.authed(s.handleDeleteClass))
 	s.mux.Handle("GET /api/export", s.authed(s.handleExport))
+	s.mux.Handle("GET /api/settings", s.authed(s.handleSettings))
+	s.mux.Handle("PUT /api/settings", s.authed(s.handleUpdateSettings))
 	s.mux.Handle("GET /api/classroom", s.authed(s.handleClassroom))
 	s.mux.Handle("PUT /api/classroom", s.authed(s.handleUpdateClassroom))
 	s.mux.Handle("POST /api/classroom/lesson/start", s.authed(s.handleStartLesson))
@@ -157,11 +170,22 @@ func (s *Server) routes() {
 	s.mux.Handle("GET /api/typing/sessions/{id}/results", s.authed(s.handleTypingResults))
 	s.mux.Handle("GET /api/typing", s.authed(s.handleTypingCurrent))
 	s.mux.Handle("POST /api/typing/results", s.authed(s.handleTypingResult))
+	s.mux.Handle("GET /api/typing/config", s.authed(s.handleTypingConfig))
+	s.mux.Handle("PUT /api/typing/config", s.authed(s.handleSaveTypingConfig))
 
 	s.mux.Handle("GET /api/quick-response", s.authed(s.handleQuickResponse))
 	s.mux.Handle("POST /api/quick-response", s.authed(s.handleQuickResponse))
 	s.mux.Handle("POST /api/quick-response/{id}/answer", s.authed(s.handleQuickAnswer))
 	s.mux.Handle("POST /api/quick-response/{id}/end", s.authed(s.handleQuickEnd))
+
+	s.mux.Handle("GET /api/homework", s.authed(s.handleHomeworkList))
+	s.mux.Handle("POST /api/homework", s.authed(s.handleCreateHomework))
+	s.mux.Handle("POST /api/homework/submit", s.authed(s.handleHomeworkSubmit))
+	s.mux.Handle("PUT /api/homework/{id}", s.authed(s.handleUpdateHomework))
+	s.mux.Handle("DELETE /api/homework/{id}", s.authed(s.handleDeleteHomework))
+	s.mux.Handle("GET /api/homework/{id}/submissions", s.authed(s.handleHomeworkSubmissions))
+	s.mux.Handle("POST /api/homework/{id}/submit", s.authed(s.handleHomeworkSubmit))
+	s.mux.Handle("GET /api/homework/submissions/{id}/file", s.authed(s.handleHomeworkFile))
 
 	s.mux.HandleFunc("GET /api/events", s.handleEvents)
 }

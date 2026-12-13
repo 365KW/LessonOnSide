@@ -1,3 +1,4 @@
+import { errorMessage } from '../../shared/errors';
 import { readLang, translate } from '../../shared/i18n';
 import { API } from './api';
 import { EMPTY_QUICK_RESPONSE, useStudentStore } from './store';
@@ -35,7 +36,7 @@ export async function loadQuickResponse() {
     if (response.result && !seen.includes(response.id) && participated) {
       useStudentStore.setState({ quickResponseSeen: seen.concat(response.id).slice(-50) });
       const lang = readLang();
-      const label = response.result === 'correct' ? translate(lang, 'Correct') : response.result === 'wrong' ? translate(lang, 'Wrong') : translate(lang, 'No answer');
+      const label = response.result === 'correct' ? translate(lang, 'ui.common.correct') : response.result === 'wrong' ? translate(lang, 'ui.common.wrong') : translate(lang, 'ui.common.noAnswer');
       current.pushEvent('quickResponse', `${response.question} · ${label}`);
     }
   } catch (_) {}
@@ -50,8 +51,8 @@ export async function answerQuickResponse(optionIndex: number) {
     const current = useStudentStore.getState().quickResponse;
     if (Number(current.id) !== Number(quickResponse.id)) return;
     store.setQuickResponse({ ...current, selected: optionIndex });
-  } catch (err: any) {
-    store.pushEvent('quickResponse', err.message || 'Answer failed.');
+  } catch (err) {
+    store.pushEvent('quickResponse', errorMessage(err) || 'Answer failed.');
   }
 }
 

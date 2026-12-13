@@ -1,13 +1,22 @@
 import { Button, Input } from 'antd';
+import { pinyin } from 'pinyin-pro';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { apiMessage } from '../../../shared/errors';
 import { useI18n } from '../../../shared/i18n';
+import type { TypingSessionInfo } from '../../../shared/types';
 import { API } from '../api';
 import { useLosRefresh } from '../events';
 import { useStudentStore } from '../store';
 
-type Article = { label: string; text: string };
+type Article = { id: number; label: string; text: string; language: string };
+
+function formatClock(ms: number) {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const m = Math.floor(total / 60);
+  const s = total % 60;
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
 
 export default function TypingPage() {
   const { t } = useI18n();
@@ -23,15 +32,22 @@ export default function TypingPage() {
   const [submitFailed, setSubmitFailed] = useState(false);
   const [teacherLocked, setTeacherLocked] = useState(false);
   const [activeSession, setActiveSession] = useState(0);
+  const [settings, setSettings] = useState<TypingSessionInfo | null>(null);
+  const [deadline, setDeadline] = useState(0);
+  const [now, setNow] = useState(() => Date.now());
   const [menuOpen, setMenuOpen] = useState(false);
   const [search, setSearch] = useState('');
+  const [hint, setHint] = useState<{ char: string; pinyin: string } | null>(null);
   const startedRef = useRef(false);
   const startRef = useRef(0);
   const accumulatedRef = useRef(0);
   const activeSessionRef = useRef(0);
 
-  const article = articles[key] || { label: '', text: '' };
+  const article = articles[key] || { id: 0, label: '', text: '', language: 'en' };
   const target = article.text;
+  const charsPerLine = Math.max(10, Number(settings?.charsPerLine) || 80);
+  const remaining = deadline ? Math.max(0, deadline - now) : 0;
+  const timeUp = Boolean(deadline) && remaining <= 0 && !done;
 
   let correct = 0;
   let error = 0;
@@ -41,6 +57,9 @@ export default function TypingPage() {
   }
   const minutes = elapsed / 1000 / 60;
   const speed = minutes > 0 ? Math.round((correct / 5) / minutes) : 0;
+  const standardMin = Number(article.language === 'zh' ? settings?.zhMin : settings?.enMin) || 0;
+  const standardMax = Number(article.language === 'zh' ? settings?.zhMax : settings?.enMax) || 0;
+  const metStandard = standardMin > 0 && speed >= standardMin;
 
   const pause = useCallback(() => {
     if (startedRef.current) {
@@ -59,53 +78,93 @@ export default function TypingPage() {
     setDone(false);
     setSubmitFailed(false);
     setStatus('');
+    setHint(null);
   }, [pause]);
 
   const openPage = useCallback(async () => {
     try {
       const data = await API.typingCurrent();
       if (data.active) {
-        const item = data.article || {};
-        const sessionId = Number(data.session.id) || 0;
+        const session = data.session;
+        const item = data.article;
+        if (!session) return;
+        const sessionId = Number(session.id) || 0;
         const sameSession = sessionId !== 0 && sessionId === activeSessionRef.current;
         activeSessionRef.current = sessionId;
-        setArticles({ session: { label: item.title || data.session.title || 'Typing', text: item.body || '' } });
-        setKey('session');
+        setSettings(session);
+        const startMs = Date.parse(session.startedAt || '');
+        setDeadline(Number.isFinite(startMs) ? startMs + (Number(session.durationMinutes) || 0) * 60000 : 0);
+        setNow(Date.now());
+        const fixed = session.mode === 'fixed';
+        const next: Record<string, Article> = {};
+        if (fixed) {
+          next['session'] = {
+            id: Number(session.articleId) || 0,
+            label: item?.title || session.title || 'Typing',
+            text: item?.body || '',
+            language: item?.language || 'en'
+          };
+        } else {
+          const list = Array.isArray(data.articles) ? data.articles : [];
+          list.forEach((entry) => {
+            next['a' + entry.id] = { id: Number(entry.id), label: entry.title || '', text: entry.body || '', language: entry.language || 'en' };
+          });
+          if (!list.length) {
+            next['session'] = {
+              id: Number(session.articleId) || 0,
+              label: item?.title || session.title || 'Typing',
+              text: item?.body || '',
+              language: item?.language || 'en'
+            };
+          }
+        }
+        setArticles(next);
+        setKey((current) => {
+          if (fixed) return 'session';
+          if (next[current]) return current;
+          const preferred = next['a' + session.articleId] ? 'a' + session.articleId : Object.keys(next)[0] || 'none';
+          return preferred;
+        });
         setActiveSession(sessionId);
         if (!sameSession) reset();
-        if (!data.session.allowed) {
+        if (!session.allowed) {
           setTeacherLocked(true);
-          setStatus('Typing is locked by the teacher.');
+          setStatus(t('ui.student.typing.locked'));
         } else {
           setTeacherLocked(false);
         }
         if (data.result) {
           setDone(true);
           setTeacherLocked(true);
-          setStatus(`Submitted · ${data.result.wpm} WPM`);
+          setStatus(`${t('ui.common.submitted')} · ${data.result.wpm} WPM`);
         }
         return;
       }
       activeSessionRef.current = 0;
       setActiveSession(0);
+      setSettings(null);
+      setDeadline(0);
       const library = await API.typingArticles();
       const list = Array.isArray(library.articles) ? library.articles : [];
       const next: Record<string, Article> = {};
-      list.forEach((item: any) => { next['a' + item.id] = { label: item.title, text: item.body }; });
-      if (!list.length) {
-        next.none = { label: 'No articles yet', text: '' };
+      list.forEach((item) => {
+        next['a' + item.id] = { id: Number(item.id), label: item.title, text: item.body, language: item.language || 'en' };
+      });
+      const first = list[0];
+      if (!first) {
+        next['none'] = { id: 0, label: t('ui.teacher.typing.noArticles'), text: '', language: 'en' };
         setArticles(next);
         setKey('none');
         reset();
         setTeacherLocked(true);
-        setStatus('No typing article yet. Wait for the teacher.');
+        setStatus(t('ui.student.typing.noneYet'));
         return;
       }
       setArticles(next);
-      setKey('a' + list[0].id);
+      setKey('a' + first.id);
       setTeacherLocked(false);
       reset();
-    } catch (err: any) {
+    } catch (err) {
       setStatus(apiMessage(err, t, API.base()));
     }
   }, [reset, t]);
@@ -127,14 +186,27 @@ export default function TypingPage() {
     return () => window.clearInterval(timer);
   }, [started, done]);
 
+  useEffect(() => {
+    if (!activeSession) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 500);
+    return () => window.clearInterval(timer);
+  }, [activeSession]);
+
+  useEffect(() => {
+    if (timeUp && !done && activeSession && value.length > 0) complete(value);
+  }, [timeUp]);
+
   async function sendResult(nextValue: string): Promise<boolean> {
     if (!activeSession) return false;
     setSubmitFailed(false);
     try {
-      const result = await API.typingResult({ sessionId: activeSession, text: nextValue });
-      setStatus(`Submitted · ${result.wpm} WPM`);
+      const result = await API.typingResult({ sessionId: activeSession, articleId: article.id || 0, text: nextValue });
+      const extra = result.passed
+        ? ` · ${t('ui.student.typing.passed')}`
+        : ` · ${t('ui.student.typing.notPassed')}`;
+      setStatus(`${t('ui.common.submitted')} · ${result.wpm} WPM${extra}`);
       return true;
-    } catch (err: any) {
+    } catch (err) {
       setSubmitFailed(true);
       setStatus(apiMessage(err, t, API.base()));
       return false;
@@ -144,13 +216,13 @@ export default function TypingPage() {
   async function complete(nextValue: string) {
     pause();
     setDone(true);
-    setStatus('Completed');
+    setStatus(t('ui.common.completed'));
     setElapsed(accumulatedRef.current);
     if (await sendResult(nextValue)) markTask('typing');
   }
 
   function onChange(next: string) {
-    if (done) return;
+    if (done || timeUp) return;
     if (!startedRef.current) {
       startedRef.current = true;
       startRef.current = Date.now();
@@ -167,69 +239,98 @@ export default function TypingPage() {
     setTeacherLocked(false);
   }
 
+  function showHint(char: string) {
+    const reading = pinyin(char, { toneType: 'symbol' });
+    if (reading && reading !== char) setHint({ char, pinyin: reading });
+  }
+
   const visibleArticles = Object.entries(articles).filter(([articleKey, item]) => {
     if (!search.trim()) return true;
     const query = search.trim().toLowerCase();
     return articleKey.toLowerCase() === query || item.label.toLowerCase().includes(query) || item.text.toLowerCase().includes(query);
   });
 
+  const lineCount = Math.max(1, Math.ceil(target.length / charsPerLine));
+
   return (
     <section className="page active">
       <header className="typing-bar">
         <div className="typing-left">
-          <button className="ws-icon" type="button" onClick={() => navigate('/home')} aria-label={t('Back')}>←</button>
-          <strong>Typing</strong>
+          <button className="ws-icon" type="button" onClick={() => navigate('/home')} aria-label={t('ui.common.back')}>←</button>
+          <strong>{t('ui.common.typing')}</strong>
         </div>
         <div className="typing-stats">
-          <span>Correct: <b>{correct}</b></span>
-          <span>Time: <b>{Math.floor(elapsed / 60000)}:{String(Math.floor(elapsed / 1000) % 60).padStart(2, '0')}</b></span>
-          <span>Error: <b>{error}</b></span>
-          <span>Speed: <b>{speed}</b> WPM</span>
-          <span>Total: <b>{value.length}</b></span>
+          <span>{t('ui.common.correct')}: <b>{correct}</b></span>
+          <span>{t('ui.common.time')}: <b>{formatClock(elapsed)}</b></span>
+          <span>{t('ui.common.error')}: <b>{error}</b></span>
+          <span>{t('ui.common.speed')}: <b className={metStandard ? 'pass' : ''}>{speed}</b> WPM</span>
+          {standardMin ? <span>{t('ui.student.typing.standard', standardMin, standardMax)}</span> : null}
+          {deadline ? <span>{t('ui.student.typing.remaining', formatClock(remaining))}</span> : null}
+          <span>{t('ui.common.total')}: <b>{value.length}</b></span>
         </div>
       </header>
 
       <div className="typing-body">
         <div className="typing-picker">
-          <button className="article-toggle" type="button" disabled={Boolean(activeSession)} onClick={() => setMenuOpen((open) => !open)}>
+          <button
+            className="article-toggle"
+            type="button"
+            disabled={Boolean(activeSession && settings?.mode === 'fixed') || started || done}
+            onClick={() => setMenuOpen((open) => !open)}
+          >
             <span>{article.label || 'A - Article'}</span>
             <span className="article-lines">≡</span>
           </button>
           {menuOpen ? (
             <div className="article-menu">
-              <Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="search..." autoFocus />
+              <Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder={t('ui.common.searchPlaceholder')} autoFocus />
               <div className="article-list">
                 {visibleArticles.map(([articleKey, item]) => (
                   <button type="button" key={articleKey} className={articleKey === key ? 'active' : ''} onClick={() => chooseArticle(articleKey)}>{item.label}</button>
                 ))}
-                {!visibleArticles.length ? <button type="button" disabled>No results</button> : null}
+                {!visibleArticles.length ? <button type="button" disabled>{t('ui.common.noResults')}</button> : null}
               </div>
             </div>
           ) : null}
         </div>
 
         <div className="typing-text">
-          {target.split('').map((char, index) => {
-            let cls = 'pending';
-            if (index < value.length) cls = value[index] === char ? 'ok' : 'bad';
-            else if (index === value.length && !done) cls += ' cursor';
-            return <span key={index} className={cls}>{char}</span>;
-          })}
+          {Array.from({ length: lineCount }, (_, lineIndex) => (
+            <div className="typing-line" key={lineIndex}>
+              {target.slice(lineIndex * charsPerLine, (lineIndex + 1) * charsPerLine).split('').map((char, offset) => {
+                const index = lineIndex * charsPerLine + offset;
+                let cls = 'pending';
+                if (index < value.length) cls = value[index] === char ? 'ok' : 'bad';
+                else if (index === value.length && !done) cls += ' cursor';
+                return (
+                  <span
+                    key={index}
+                    className={`${cls} hintable`}
+                    onClick={() => showHint(char)}
+                  >
+                    {char}
+                  </span>
+                );
+              })}
+            </div>
+          ))}
         </div>
+        {hint ? <div className="typing-hint"><b>{hint.char}</b> {hint.pinyin}</div> : null}
+
         <Input
           className="typing-input"
           value={value}
-          disabled={teacherLocked || done}
+          disabled={teacherLocked || done || timeUp}
           maxLength={target.length}
           onChange={(event) => onChange(event.target.value)}
-          placeholder="Type here..."
+          placeholder={t('ui.student.typing.placeholder')}
           autoComplete="off"
           spellCheck={false}
         />
-        <div className="typing-status">{status}</div>
+        <div className="typing-status">{timeUp && !done ? t('ui.student.typing.timeUp') : status}</div>
         <div className="typing-controls">
-          {submitFailed ? <Button type="primary" onClick={async () => { if (await sendResult(value)) markTask('typing'); }}>{t('Retry')}</Button> : null}
-          <Button onClick={() => { reset(); }}>Reset</Button>
+          {submitFailed ? <Button type="primary" onClick={async () => { if (await sendResult(value)) markTask('typing'); }}>{t('ui.common.retry')}</Button> : null}
+          <Button onClick={() => { reset(); }}>{t('ui.common.reset')}</Button>
         </div>
       </div>
     </section>

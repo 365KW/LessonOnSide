@@ -230,6 +230,15 @@ CREATE TABLE IF NOT EXISTS typing_session (
   created_at       TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS typing_session_config (
+  session_id       INTEGER PRIMARY KEY REFERENCES typing_session(id) ON DELETE CASCADE,
+  en_min           INTEGER NOT NULL DEFAULT 80,
+  en_max           INTEGER NOT NULL DEFAULT 120,
+  zh_min           INTEGER NOT NULL DEFAULT 10,
+  zh_max           INTEGER NOT NULL DEFAULT 20,
+  chars_per_line   INTEGER NOT NULL DEFAULT 80
+);
+
 CREATE TABLE IF NOT EXISTS typing_result (
   session_id   INTEGER NOT NULL REFERENCES typing_session(id),
   student_id   INTEGER NOT NULL REFERENCES student(id),
@@ -288,4 +297,38 @@ CREATE TABLE IF NOT EXISTS quick_answer (
   answered_at  TEXT NOT NULL,
   PRIMARY KEY (response_id, student_id)
 );
+
+CREATE TABLE IF NOT EXISTS homework (
+  id          INTEGER PRIMARY KEY,
+  class_id    INTEGER NOT NULL REFERENCES class(id),
+  title       TEXT NOT NULL,
+  status      TEXT NOT NULL DEFAULT 'open',
+  created_by  INTEGER REFERENCES teacher(id),
+  created_at  TEXT NOT NULL,
+  updated_at  TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS ix_homework_class ON homework(class_id, id);
+
+CREATE TABLE IF NOT EXISTS homework_submission (
+  id           INTEGER PRIMARY KEY,
+  homework_id  INTEGER REFERENCES homework(id),
+  class_id     INTEGER NOT NULL REFERENCES class(id),
+  student_id   INTEGER NOT NULL REFERENCES student(id),
+  filename     TEXT NOT NULL,
+  stored_name  TEXT NOT NULL,
+  size         INTEGER NOT NULL,
+  mime         TEXT NOT NULL DEFAULT '',
+  submitted_at TEXT NOT NULL,
+  UNIQUE (homework_id, student_id)
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS ux_homework_submission_free
+  ON homework_submission(class_id, student_id) WHERE homework_id IS NULL;
+
+CREATE INDEX IF NOT EXISTS ix_homework_submission_homework
+  ON homework_submission(homework_id, student_id);
+
+CREATE INDEX IF NOT EXISTS ix_homework_submission_class
+  ON homework_submission(class_id, student_id);
 

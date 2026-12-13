@@ -1,0 +1,17 @@
+  /* ---------- new layer (Guide / Testing / Typing) ---------- */
+  .workspace{flex:1;display:none;flex-direction:column;min-height:0}
+  .workspace.active{display:flex}
+  .app.focus .topbar,.app.focus .shell{display:none}
+  .ws-bar{
+    min-height:58px;flex:none;display:flex;align-items:center;justify-content:space-between;
+    gap:16px;padding:6px 16px;border-bottom:2px solid var(--line);flex-wrap:wrap;
+  }
+  .ws-left,.ws-right{display:flex;align-items:center;gap:10px;min-width:0}
+  .ws-left strong{font-size:16px}
+  .ws-icon{
+    width:30px;height:30px;padding:0;border:0;background:transparent;
+    font-size:20px;line-height:1;display:grid;place-items:center;
+  }
+  .ws-icon:hover{background:transparent;color:#111;text-decoration:underline}
+  .ws-meta{font-size:13px;color:var(--muted)}
+  .ws-body,.ws-main{flex:1;min-height:0;overflow:auto;padding:28px 32px}

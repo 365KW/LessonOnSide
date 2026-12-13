@@ -46,6 +46,7 @@ type classroomSnapshot struct {
 	Class              classInfo               `json:"class"`
 	SeatCount          int                     `json:"seatCount"`
 	SeatColumns        int                     `json:"seatColumns"`
+	SeatRows           int                     `json:"seatRows"`
 	LessonTopic        string                  `json:"lessonTopic"`
 	LessonActive       bool                    `json:"lessonActive"`
 	LessonStartedAt    string                  `json:"lessonStartedAt,omitempty"`
@@ -61,6 +62,7 @@ type classroomState struct {
 	Class           classInfo
 	SeatCount       int
 	SeatColumns     int
+	SeatRows        int
 	LessonTopic     string
 	LessonActive    bool
 	LessonStartedAt string
@@ -101,7 +103,7 @@ func (s *Server) writeStringSetting(ctx context.Context, key, value string) erro
 }
 
 func (s *Server) readSeatCount(ctx context.Context) int {
-	n := s.readSetting(ctx, "seat_count", 60)
+	n := s.readSeatRows(ctx) * s.readSeatColumns(ctx)
 	if n < 1 || n > 60 {
 		return 60
 	}
@@ -112,6 +114,14 @@ func (s *Server) readSeatColumns(ctx context.Context) int {
 	n := s.readSetting(ctx, "seat_columns", 10)
 	if n < 1 || n > 20 {
 		return 10
+	}
+	return n
+}
+
+func (s *Server) readSeatRows(ctx context.Context) int {
+	n := s.readSetting(ctx, "seat_rows", 6)
+	if n < 1 || n > 30 {
+		return 6
 	}
 	return n
 }
@@ -140,6 +150,7 @@ func (s *Server) readClassroom(ctx context.Context) (classroomState, error) {
 	}
 	st.SeatCount = s.readSeatCount(ctx)
 	st.SeatColumns = s.readSeatColumns(ctx)
+	st.SeatRows = s.readSeatRows(ctx)
 	st.LessonStartedAt = s.readStringSetting(ctx, "lesson_started_at")
 	return st, err
 }
@@ -153,6 +164,7 @@ func (s *Server) snapshotFor(ctx context.Context, viewer session) (*classroomSna
 		Class:           st.Class,
 		SeatCount:       st.SeatCount,
 		SeatColumns:     st.SeatColumns,
+		SeatRows:        st.SeatRows,
 		LessonTopic:     st.LessonTopic,
 		LessonActive:    st.LessonActive,
 		LessonStartedAt: st.LessonStartedAt,
@@ -342,7 +354,7 @@ func (s *Server) studentSeat(ctx context.Context, studentID int64) (*seatInfo, e
 		logged  string
 	)
 	err := s.db.QueryRowContext(ctx,
-		`SELECT st.seat_no, COALESCE(m.label, ''), st.name, COALESCE(se.created_at, '')
+		`SELECT COALESCE(se.seat_no, st.seat_no), COALESCE(se.machine_label, m.label, ''), st.name, COALESCE(se.created_at, '')
 		   FROM student st
 		   LEFT JOIN machine m ON m.seat_no = st.seat_no
 		   LEFT JOIN session se ON se.student_id = st.id AND se.role = 'student'
@@ -391,8 +403,8 @@ type updateClassroomRequest struct {
 	ClassID     *int64  `json:"classId"`
 	ClassName   *string `json:"className"`
 	LessonTopic *string `json:"lessonTopic"`
-	SeatCount   *int    `json:"seatCount"`
 	SeatColumns *int    `json:"seatColumns"`
+	SeatRows    *int    `json:"seatRows"`
 }
 
 func (s *Server) handleUpdateClassroom(w http.ResponseWriter, r *http.Request, sess session) {
@@ -444,18 +456,34 @@ func (s *Server) handleUpdateClassroom(w http.ResponseWriter, r *http.Request, s
 	if req.LessonTopic != nil {
 		st.LessonTopic = strings.TrimSpace(*req.LessonTopic)
 	}
-	if req.SeatCount != nil && (*req.SeatCount < 1 || *req.SeatCount > 60) {
-		writeError(w, http.StatusBadRequest, "invalid_seat_count", "Seat count must be between 1 and 60.")
-		return
-	}
 	if req.SeatColumns != nil && (*req.SeatColumns < 1 || *req.SeatColumns > 20) {
 		writeError(w, http.StatusBadRequest, "invalid_seat_columns", "Seat columns must be between 1 and 20.")
 		return
 	}
-	if req.SeatCount != nil && *req.SeatCount < st.SeatCount {
+	if req.SeatRows != nil && (*req.SeatRows < 1 || *req.SeatRows > 30) {
+		writeError(w, http.StatusBadRequest, "invalid_seat_rows", "Seat rows must be between 1 and 30.")
+		return
+	}
+	layoutChanged := req.SeatRows != nil || req.SeatColumns != nil
+	nextRows, nextColumns := st.SeatRows, st.SeatColumns
+	if req.SeatRows != nil {
+		nextRows = *req.SeatRows
+	}
+	if req.SeatColumns != nil {
+		nextColumns = *req.SeatColumns
+	}
+	nextSeatCount := st.SeatCount
+	if layoutChanged {
+		if nextRows*nextColumns > 60 {
+			writeError(w, http.StatusBadRequest, "invalid_seat_layout", "The seat layout cannot have more than 60 seats.")
+			return
+		}
+		nextSeatCount = nextRows * nextColumns
+	}
+	if nextSeatCount < st.SeatCount {
 		var seated int
 		if err := s.db.QueryRowContext(r.Context(),
-			`SELECT COUNT(*) FROM student WHERE seat_no > ?`, *req.SeatCount).Scan(&seated); err != nil {
+			`SELECT COUNT(*) FROM student WHERE seat_no > ?`, nextSeatCount).Scan(&seated); err != nil {
 			writeError(w, http.StatusInternalServerError, "internal_error", "Could not save the seat count.")
 			return
 		}
@@ -494,19 +522,22 @@ func (s *Server) handleUpdateClassroom(w http.ResponseWriter, r *http.Request, s
 			 ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, strconv.Itoa(value))
 		return err
 	}
-	if req.SeatCount != nil {
-		if err := saveSetting("seat_count", *req.SeatCount); err != nil {
-			writeError(w, http.StatusInternalServerError, "internal_error", "Could not save the seat count.")
-			return
-		}
-		st.SeatCount = *req.SeatCount
-	}
 	if req.SeatColumns != nil {
 		if err := saveSetting("seat_columns", *req.SeatColumns); err != nil {
 			writeError(w, http.StatusInternalServerError, "internal_error", "Could not save the seat layout.")
 			return
 		}
 		st.SeatColumns = *req.SeatColumns
+	}
+	if req.SeatRows != nil {
+		if err := saveSetting("seat_rows", *req.SeatRows); err != nil {
+			writeError(w, http.StatusInternalServerError, "internal_error", "Could not save the seat layout.")
+			return
+		}
+		st.SeatRows = *req.SeatRows
+	}
+	if layoutChanged {
+		st.SeatCount = nextSeatCount
 	}
 
 	if _, err := tx.ExecContext(r.Context(),
@@ -533,6 +564,7 @@ func (s *Server) handleUpdateClassroom(w http.ResponseWriter, r *http.Request, s
 		"lessonActive": st.LessonActive,
 		"seatCount":    st.SeatCount,
 		"seatColumns":  st.SeatColumns,
+		"seatRows":     st.SeatRows,
 	})
 	s.respondClassroom(w, r, sess)
 }

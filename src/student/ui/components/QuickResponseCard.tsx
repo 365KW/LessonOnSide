@@ -38,7 +38,7 @@ export default function QuickResponseCard() {
         })}
       </div>
       <div className="quick-response-foot">
-        <span>{quickResponse.result === 'correct' ? t('Correct') : quickResponse.result === 'wrong' ? t('Wrong') : quickResponse.result === 'missed' ? t('No answer') : ''}</span>
+        <span>{quickResponse.result === 'correct' ? t('ui.common.correct') : quickResponse.result === 'wrong' ? t('ui.common.wrong') : quickResponse.result === 'missed' ? t('ui.common.noAnswer') : ''}</span>
       </div>
     </div>
   );

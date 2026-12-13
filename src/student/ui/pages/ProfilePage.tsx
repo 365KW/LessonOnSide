@@ -1,119 +1,135 @@
 import { Button, Input } from 'antd';
-import { useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { formatTime } from '../../../shared/format';
+import { useRef, useState } from 'react';
+import { apiMessage } from '../../../shared/errors';
 import { useI18n } from '../../../shared/i18n';
-import { API, setSessionBase } from '../api';
+import { API } from '../api';
 import { useStudentStore } from '../store';
+
+const AVATAR_SIZE = 256;
+
+function squareThumbnail(file: File) {
+  return new Promise<string>((resolve, reject) => {
+    const source = URL.createObjectURL(file);
+    const image = new Image();
+    image.addEventListener('load', () => {
+      try {
+        const side = Math.min(image.naturalWidth, image.naturalHeight);
+        const canvas = document.createElement('canvas');
+        canvas.width = AVATAR_SIZE;
+        canvas.height = AVATAR_SIZE;
+        const context = canvas.getContext('2d');
+        if (!context) throw new Error('canvas');
+        context.fillStyle = '#fff';
+        context.fillRect(0, 0, AVATAR_SIZE, AVATAR_SIZE);
+        context.drawImage(
+          image,
+          (image.naturalWidth - side) / 2,
+          (image.naturalHeight - side) / 2,
+          side,
+          side,
+          0,
+          0,
+          AVATAR_SIZE,
+          AVATAR_SIZE
+        );
+        resolve(canvas.toDataURL('image/jpeg', 0.9));
+      } catch (error) {
+        reject(error);
+      } finally {
+        URL.revokeObjectURL(source);
+      }
+    });
+    image.addEventListener('error', () => {
+      URL.revokeObjectURL(source);
+      reject(new Error('image'));
+    });
+    image.src = source;
+  });
+}
 
 export default function ProfilePage() {
   const { t } = useI18n();
-  const navigate = useNavigate();
   const user = useStudentStore((s) => s.user);
   const avatar = useStudentStore((s) => s.avatar);
-  const tasks = useStudentStore((s) => s.tasks);
-  const loggedIn = useStudentStore((s) => s.loggedIn);
   const setAvatar = useStudentStore((s) => s.setAvatar);
-  const reset = useStudentStore((s) => s.reset);
-  const quizAssignments = useStudentStore((s) => s.quizAssignments);
   const fileRef = useRef<HTMLInputElement>(null);
   const [note, setNote] = useState('');
-  const [guideAssignments, setGuideAssignments] = useState<any[]>([]);
-
-  useEffect(() => {
-    let alive = true;
-    Promise.all([API.guides(), API.quizzes()])
-      .then(([guides, quizzes]: any[]) => {
-        if (!alive) return;
-        setGuideAssignments(Array.isArray(guides.guides) ? guides.guides : []);
-        useStudentStore.setState({ quizAssignments: Array.isArray(quizzes.quizzes) ? quizzes.quizzes : [] });
-      })
-      .catch(() => {});
-    return () => { alive = false; };
-  }, []);
-
-  const completedGuides = guideAssignments.filter((guide: any) => guide.completed).length;
-  const submittedCount = quizAssignments.filter((quiz: any) => quiz.submittedAt).length;
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [busy, setBusy] = useState(false);
   const displayName = user.name || 'Student';
 
-  function chooseAvatar(file: File | null) {
+  async function chooseAvatar(file: File | null) {
     if (!file) return;
     if (!file.type.startsWith('image/')) {
-      setNote(t('Choose an image file.'));
+      setNote(t('ui.student.profile.chooseImage'));
       return;
     }
     if (file.size > 1024 * 1024) {
-      setNote(t('Choose an image under 1 MB.'));
+      setNote(t('ui.error.imageTooLarge'));
       return;
     }
-    const reader = new FileReader();
-    reader.addEventListener('load', () => {
-      setAvatar(typeof reader.result === 'string' ? reader.result : '');
-      setNote(t('Avatar updated.'));
-    });
-    reader.addEventListener('error', () => setNote(t('Choose an image file.')));
-    reader.readAsDataURL(file);
+    try {
+      setAvatar(await squareThumbnail(file));
+      setNote(t('ui.student.profile.avatarUpdated'));
+    } catch (_) {
+      setNote(t('ui.student.profile.chooseImage'));
+    }
   }
 
-  async function logout() {
-    const request = API.token ? API.logout() : null;
-    API.clear();
-    setSessionBase('');
-    reset();
-    navigate('/login', { replace: true });
-    if (request) {
-      try { await request; } catch (_) {}
+  async function changePassword() {
+    if (busy) return;
+    setBusy(true);
+    setNote('');
+    try {
+      await API.changePassword(currentPassword, newPassword);
+      setCurrentPassword('');
+      setNewPassword('');
+      setNote(t('ui.common.passwordChanged'));
+    } catch (err) {
+      setNote(apiMessage(err, t, API.base()));
+    } finally {
+      setBusy(false);
     }
   }
 
   return (
     <section className="page active">
-      <div className="simple-head"><h1>Profile</h1><span>Dashboard</span></div>
+      <div className="simple-head"><h1>{t('ui.common.profile')}</h1></div>
       <div className="profile-layout">
         <section className="panel profile-identity">
-          <button type="button" className="profile-avatar-large" onClick={() => fileRef.current?.click()} aria-label={t('Change avatar')}>
-            {avatar ? <img src={avatar} alt="" style={{ width: '100%', height: '100%', borderRadius: '50%', objectFit: 'cover' }} /> : displayName === 'Student' ? 'S' : displayName.slice(0, 1).toUpperCase()}
+          <button type="button" className="profile-avatar-large" onClick={() => fileRef.current?.click()} aria-label={t('ui.student.profile.changeAvatar')}>
+            {avatar ? <img src={avatar} alt="" /> : displayName === 'Student' ? 'S' : displayName.slice(0, 1).toUpperCase()}
           </button>
           <input ref={fileRef} type="file" accept="image/*" hidden onChange={(event) => chooseAvatar(event.target.files && event.target.files[0] || null)} />
-          <Button onClick={() => fileRef.current?.click()}>{t('Change avatar')}</Button>
-          <strong>{displayName}</strong>
-          <span>{user.cls || t('Class')}</span>
-          <Button onClick={logout}>{t('Log out')}</Button>
-        </section>
-        <section className="panel profile-dashboard">
-          <div className="panel-head"><h2>Dashboard</h2><span>{t(loggedIn ? 'Signed in' : 'Not signed in')}</span></div>
-          <div className="dashboard-grid">
-            <div className="dashboard-stat"><span>Guides</span><strong>{guideAssignments.length ? `${completedGuides} / ${guideAssignments.length}` : '0 / 0'}</strong></div>
-            <div className="dashboard-stat"><span>Testing</span><strong>{quizAssignments.length ? `${submittedCount} / ${quizAssignments.length}` : '0 / 0'}</strong></div>
-            <div className="dashboard-stat"><span>Typing</span><strong>{t(tasks.typing ? 'Completed' : 'Pending')}</strong></div>
-            <div className="dashboard-stat"><span>Class</span><strong>{user.cls || '—'}</strong></div>
-          </div>
+          <Button onClick={() => fileRef.current?.click()}>{t('ui.student.profile.changeAvatar')}</Button>
         </section>
       </div>
       <div className="settings-body">
         <section className="settings-group">
           <div className="settings-row">
-            <div><strong>Name</strong><p>From the school roster.</p></div>
-            <Input value={user.name} placeholder="StudentName" readOnly />
+            <strong>{t('ui.common.name')}</strong>
+            <Input value={user.name} placeholder={t('ui.common.name')} readOnly />
           </div>
           <div className="settings-row">
-            <div><strong>Class</strong><p>Current teaching class.</p></div>
-            <Input value={user.cls} placeholder="Class" readOnly />
-          </div>
-          <div className="settings-row">
-            <div><strong>Seat</strong><p>Assigned by the school seating plan.</p></div>
-            <Input value={user.seat} placeholder="Seat" readOnly />
-          </div>
-          <div className="settings-row">
-            <div><strong>Machine</strong><p>Machine at this seat.</p></div>
-            <Input value={user.machine || '—'} placeholder="Machine" readOnly />
-          </div>
-          <div className="settings-row">
-            <div><strong>Login time</strong><p>Recorded by the classroom server.</p></div>
-            <Input value={formatTime(user.loginTime)} placeholder="Login time" readOnly />
+            <strong>{t('ui.common.class')}</strong>
+            <Input value={user.cls} placeholder={t('ui.common.class')} readOnly />
           </div>
         </section>
-        <div className="settings-actions"><span className="settings-note">{note}</span></div>
+        <section className="settings-group">
+          <div className="settings-row">
+            <strong>{t('ui.common.currentPassword')}</strong>
+            <Input.Password value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} placeholder={t('ui.common.currentPassword')} />
+          </div>
+          <div className="settings-row">
+            <strong>{t('ui.common.newPassword')}</strong>
+            <Input.Password value={newPassword} onChange={(event) => setNewPassword(event.target.value)} placeholder={t('ui.common.newPassword')} />
+          </div>
+        </section>
+        <div className="settings-actions">
+          <Button type="primary" loading={busy} disabled={!currentPassword || !newPassword} onClick={changePassword}>{t('ui.common.change')}</Button>
+          <span className="settings-note">{note}</span>
+        </div>
       </div>
     </section>
   );

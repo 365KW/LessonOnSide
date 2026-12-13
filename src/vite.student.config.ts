@@ -10,8 +10,7 @@ export default defineConfig({
     target: 'es2022',
     rollupOptions: {
       input: {
-        main: 'index.html',
-        software: 'software.html'
+        main: 'index.html'
       }
     }
   }

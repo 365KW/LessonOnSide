@@ -32,7 +32,7 @@ func run(cfg config.Config) error {
 	}
 	defer database.Close()
 
-	handler := api.New(database, version)
+	handler := api.New(database, version, cfg.DBPath)
 	server := &http.Server{
 		Addr:              cfg.Addr,
 		Handler:           handler,

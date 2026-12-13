@@ -1,0 +1,30 @@
+  /* messages */
+  .msg-layout{flex:1;display:grid;grid-template-columns:290px minmax(0,1fr);min-height:0}
+  .threads{display:flex;flex-direction:column;min-height:0;border-right:2px solid var(--line)}
+  .threads-head{padding:12px 14px;border-bottom:1px solid #ddd}
+
+  .thread-list{flex:1;min-height:0;overflow:auto}
+  .thread{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid #ececec;border-radius:0;background:#fff;padding:11px 14px}
+  .thread:hover{background:var(--soft);color:var(--ink)}
+  .thread.active{background:#f2f2f2}
+  .thread strong{display:block;font-size:14px}
+  .thread span{display:block;font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .thread .thread-dot{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--ink);margin-right:5px;vertical-align:middle}
+  .chat{display:flex;flex-direction:column;min-height:0;min-width:0}
+  .chat-head{flex:none;display:flex;justify-content:space-between;align-items:center;gap:10px;padding:12px 18px;border-bottom:2px solid var(--line);flex-wrap:wrap}
+  .chat-head strong{font-size:15px}
+  .chat-head span{font-size:12px;color:var(--muted);display:flex;align-items:center;gap:5px}
+  .chat-messages{flex:1;min-height:0;overflow:auto;padding:18px;display:flex;flex-direction:column;gap:10px}
+  .chat-empty{margin:auto;font-size:13px;color:var(--muted)}
+  .msg{max-width:72%;padding:9px 12px;border:2px solid var(--line);border-radius:8px;font-size:14px;line-height:1.6;white-space:pre-wrap;word-break:break-word}
+  .msg.student{align-self:flex-start}
+  .msg.teacher{align-self:flex-end;background:var(--soft)}
+  .chat-compose{flex:none;display:flex;gap:8px;padding:12px 18px;border-top:1px solid #ddd}
+  .chat-compose input{flex:1;min-width:0;padding:9px 11px;border:2px solid var(--line);border-radius:6px;background:#fff;outline:none;font-size:14px}
+  .chat-compose button{width:46px;flex:none;padding:0;border-radius:6px;display:grid;place-items:center}
+  .chat-compose svg{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linejoin:round}
+  .msg-time{display:block;font-size:11px;color:var(--muted);margin-top:4px}
+  .compose-file{flex:none;display:flex;align-items:center;gap:8px;padding:6px 18px 0;font-size:12px;color:var(--muted)}
+  .compose-file button{border:0;background:transparent;padding:0;display:grid;place-items:center;color:var(--muted)}
+  .compose-file button:hover{background:transparent;color:var(--ink)}
+  .compose-file svg{width:13px;height:13px}

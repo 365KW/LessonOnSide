@@ -1,9 +1,10 @@
 import { Button, Form, Input } from 'antd';
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { apiMessage } from '../../../shared/errors';
+import { apiMessage, errorCode } from '../../../shared/errors';
 import { GearIcon, GridIcon } from '../../../shared/icons';
 import { useI18n } from '../../../shared/i18n';
+import type { StudentLoginResponse } from '../../../shared/types';
 import { API, setSessionBase } from '../api';
 import { loadClassroom } from '../classroom';
 import { ensureDevice } from '../device';
@@ -47,12 +48,12 @@ export default function LoginPage() {
     return () => { alive = false; window.clearInterval(timer); };
   }, []);
 
-  function handleError(err: any, setter: (value: string) => void) {
+  function handleError(err: unknown, setter: (value: string) => void) {
     setter(apiMessage(err, t, API.base(), 'Wrong student name or password.'));
-    setEnrollVisible(Boolean(err && err.code === 'machine_not_enrolled'));
+    setEnrollVisible(errorCode(err) === 'machine_not_enrolled');
   }
 
-  async function applySession(data: any, fallbackName: string) {
+  async function applySession(data: StudentLoginResponse, fallbackName: string) {
     API.store(data.token);
     setSessionBase(API.base());
     const u = data.user || {};
@@ -73,15 +74,15 @@ export default function LoginPage() {
   async function login() {
     if (busy) return;
     if (!name.trim() || !password) {
-      setNote(t('Enter student name and password.'));
+      setNote(t('ui.common.enterNamePassword'));
       return;
     }
     setBusy(true);
-    setNote(t('Signing in…'));
+    setNote(t('ui.common.signingIn'));
     try {
       const device = await ensureDevice();
       await applySession(await API.login(name.trim(), password, device), name.trim());
-    } catch (err: any) {
+    } catch (err) {
       API.clear();
       setSessionBase('');
       setLoggedIn(false);
@@ -94,16 +95,16 @@ export default function LoginPage() {
   async function register() {
     if (busy) return;
     if (!code.trim() || !signupName.trim() || !signupPassword) {
-      setSignupNote(t('Enter the class code, your name and a password.'));
+      setSignupNote(t('ui.student.login.registerHint'));
       return;
     }
     setBusy(true);
-    setSignupNote(t('Registering…'));
+    setSignupNote(t('ui.student.login.registering'));
     try {
       const device = await ensureDevice();
       await applySession(await API.register(code.trim(), signupName.trim(), signupPassword, device), signupName.trim());
       setSignupPassword('');
-    } catch (err: any) {
+    } catch (err) {
       API.clear();
       setSessionBase('');
       setLoggedIn(false);
@@ -119,11 +120,11 @@ export default function LoginPage() {
     try {
       const device = await ensureDevice();
       await API.requestEnrollment({ hostname: device.hostname || '', fingerprint: device.fingerprint || '' });
-      const text = t('Request sent. Wait for the teacher to approve this computer.');
+      const text = t('ui.student.login.requestSent');
       setNote(text);
       setSignupNote(text);
       setEnrollVisible(false);
-    } catch (err: any) {
+    } catch (err) {
       const text = apiMessage(err, t, API.base());
       setNote(text);
       setSignupNote(text);
@@ -135,10 +136,10 @@ export default function LoginPage() {
   return (
     <section className="login-screen">
       <header className="login-head">
-        <button className="login-logo" type="button" onClick={() => setSettingsOpen(true)} title={t('Settings')} aria-label={t('Settings')}><GearIcon width={18} height={18} /></button>
-        <span className={`class-pill${status && status.active ? ' open' : ''}`} title={t('Current class. Ask the teacher if this is wrong; students cannot change it.')}>
+        <button className="login-logo" type="button" onClick={() => setSettingsOpen(true)} title={t('ui.common.settings')} aria-label={t('ui.common.settings')}><GearIcon width={18} height={18} /></button>
+        <span className={`class-pill${status && status.active ? ' open' : ''}`} title={t('ui.student.login.currentClassHint')}>
           <GridIcon width={15} height={15} />
-          <span>{offline ? t('Server offline') : status ? `${status.cls} · ${t(status.active ? 'Lesson open' : 'Lesson closed')}` : t('Checking server…')}</span>
+          <span>{offline ? t('ui.connection.offline') : status ? `${status.cls} · ${t(status.active ? 'ui.session.lessonOpen' : 'ui.session.lessonClosed')}` : t('ui.connection.checking')}</span>
           <i className="class-dot" />
         </span>
       </header>
@@ -148,39 +149,39 @@ export default function LoginPage() {
           <div className="login-icon">LessonOnSide</div>
           {mode === 'login' ? (
             <Form layout="vertical" onFinish={login}>
-              <Form.Item label={t('Name')}>
-                <Input value={name} onChange={(event) => setName(event.target.value)} placeholder={t('Student name')} autoComplete="username" />
+              <Form.Item label={t('ui.common.name')}>
+                <Input value={name} onChange={(event) => setName(event.target.value)} placeholder={t('ui.common.studentName')} autoComplete="username" />
               </Form.Item>
-              <Form.Item label={t('Password')}>
+              <Form.Item label={t('ui.common.password')}>
                 <Input.Password value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="current-password" />
               </Form.Item>
               <div className="login-actions">
-                <Button type="primary" htmlType="submit" loading={busy}>{t('Log in')}</Button>
+                <Button type="primary" htmlType="submit" loading={busy}>{t('ui.common.logIn')}</Button>
               </div>
               <div className="login-note">{note}</div>
-              <p className="login-switch"><button type="button" className="text-link" onClick={() => { setMode('signup'); setSignupNote(''); }}>{t('Create account with a class code')}</button></p>
+              <p className="login-switch"><button type="button" className="text-link" onClick={() => { setMode('signup'); setSignupNote(''); }}>{t('ui.student.login.createAccount')}</button></p>
             </Form>
           ) : (
             <Form layout="vertical" onFinish={register}>
-              <Form.Item label={t('Class code')}>
+              <Form.Item label={t('ui.common.classCode')}>
                 <Input value={code} onChange={(event) => setCode(event.target.value)} autoComplete="off" />
               </Form.Item>
-              <Form.Item label={t('Name')}>
+              <Form.Item label={t('ui.common.name')}>
                 <Input value={signupName} onChange={(event) => setSignupName(event.target.value)} autoComplete="name" />
               </Form.Item>
-              <Form.Item label={t('Password')}>
+              <Form.Item label={t('ui.common.password')}>
                 <Input.Password value={signupPassword} onChange={(event) => setSignupPassword(event.target.value)} autoComplete="new-password" />
               </Form.Item>
               <div className="login-actions">
-                <Button type="primary" htmlType="submit" loading={busy}>{t('Register')}</Button>
+                <Button type="primary" htmlType="submit" loading={busy}>{t('ui.student.login.register')}</Button>
               </div>
               <div className="login-note">{signupNote}</div>
-              <p className="hint">{t('Your name is visible to the teacher and can be corrected there.')}</p>
-              <p className="login-switch"><button type="button" className="text-link" onClick={() => { setMode('login'); setNote(''); }}>{t('Back to sign in')}</button></p>
+              <p className="hint">{t('ui.student.profile.nameEditableHint')}</p>
+              <p className="login-switch"><button type="button" className="text-link" onClick={() => { setMode('login'); setNote(''); }}>{t('ui.common.backToSignIn')}</button></p>
             </Form>
           )}
           {enrollVisible ? (
-            <Button type="link" loading={busy} onClick={requestEnrollment}>{t('Send enrollment request')}</Button>
+            <Button type="link" loading={busy} onClick={requestEnrollment}>{t('ui.student.login.sendEnrollment')}</Button>
           ) : null}
         </div>
       </div>

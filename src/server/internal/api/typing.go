@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -33,6 +34,11 @@ type typingSessionInfo struct {
 	Title           string `json:"title"`
 	Mode            string `json:"mode"`
 	DurationMinutes int    `json:"durationMinutes"`
+	EnMin           int    `json:"enMin"`
+	EnMax           int    `json:"enMax"`
+	ZhMin           int    `json:"zhMin"`
+	ZhMax           int    `json:"zhMax"`
+	CharsPerLine    int    `json:"charsPerLine"`
 	Allowed         bool   `json:"allowed"`
 	StartedAt       string `json:"startedAt"`
 	EndedAt         string `json:"endedAt,omitempty"`
@@ -43,10 +49,16 @@ type typingStartRequest struct {
 	ArticleID       int64  `json:"articleId"`
 	Mode            string `json:"mode"`
 	DurationMinutes int    `json:"durationMinutes"`
+	EnMin           int    `json:"enMin"`
+	EnMax           int    `json:"enMax"`
+	ZhMin           int    `json:"zhMin"`
+	ZhMax           int    `json:"zhMax"`
+	CharsPerLine    int    `json:"charsPerLine"`
 }
 
 type typingResultRequest struct {
 	SessionID int64  `json:"sessionId"`
+	ArticleID int64  `json:"articleId"`
 	Text      string `json:"text"`
 }
 
@@ -66,6 +78,19 @@ func typingExpired(startedAt string, minutes int) bool {
 	}
 	start, err := time.Parse(time.RFC3339, startedAt)
 	return err == nil && time.Now().UTC().After(start.Add(time.Duration(minutes)*time.Minute))
+}
+
+func clampSetting(value, min, max, fallback int) int {
+	if value <= 0 {
+		return fallback
+	}
+	if value < min {
+		return min
+	}
+	if value > max {
+		return max
+	}
+	return value
 }
 
 func (s *Server) endLiveTyping(ctx context.Context, classID int64) {
@@ -261,6 +286,17 @@ func (s *Server) handleTypingSessions(w http.ResponseWriter, r *http.Request, se
 			writeError(w, http.StatusBadRequest, "invalid_duration", "Duration must be 1 to 60 minutes.")
 			return
 		}
+		enMin := clampSetting(req.EnMin, 1, 999, 80)
+		enMax := clampSetting(req.EnMax, 1, 999, 120)
+		if enMax < enMin {
+			enMax = enMin
+		}
+		zhMin := clampSetting(req.ZhMin, 1, 999, 10)
+		zhMax := clampSetting(req.ZhMax, 1, 999, 20)
+		if zhMax < zhMin {
+			zhMax = zhMin
+		}
+		charsPerLine := clampSetting(req.CharsPerLine, 10, 200, 80)
 		var article typingArticleInfo
 		err := s.db.QueryRowContext(r.Context(),
 			`SELECT id, title, body, language FROM typing_article WHERE id = ?`, req.ArticleID,
@@ -281,7 +317,13 @@ func (s *Server) handleTypingSessions(w http.ResponseWriter, r *http.Request, se
 		s.endLiveTyping(r.Context(), state.Class.ID)
 		snapshot, _ := json.Marshal(article)
 		stamp := now()
-		result, err := s.db.ExecContext(r.Context(),
+		tx, err := s.db.BeginTx(r.Context(), nil)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "internal_error", "Could not start typing.")
+			return
+		}
+		defer tx.Rollback()
+		result, err := tx.ExecContext(r.Context(),
 			`INSERT INTO typing_session(class_id, article_id, title, snapshot_json, mode, duration_minutes, allowed, started_at, created_by, created_at)
 			 VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
 			state.Class.ID, article.ID, article.Title, snapshot, mode, req.DurationMinutes, stamp, sess.TeacherID, stamp,
@@ -292,10 +334,25 @@ func (s *Server) handleTypingSessions(w http.ResponseWriter, r *http.Request, se
 			return
 		}
 		id, _ := result.LastInsertId()
+		if _, err := tx.ExecContext(r.Context(),
+			`INSERT INTO typing_session_config(session_id, en_min, en_max, zh_min, zh_max, chars_per_line)
+			 VALUES (?, ?, ?, ?, ?, ?)`,
+			id, enMin, enMax, zhMin, zhMax, charsPerLine,
+		); err != nil {
+			slog.Error("start typing session config", "error", err)
+			writeError(w, http.StatusInternalServerError, "internal_error", "Could not start typing.")
+			return
+		}
+		if err := tx.Commit(); err != nil {
+			writeError(w, http.StatusInternalServerError, "internal_error", "Could not start typing.")
+			return
+		}
 		s.publish(r.Context(), "typing.started", map[string]any{"sessionId": id, "classId": state.Class.ID, "title": article.Title})
 		writeJSON(w, http.StatusOK, typingSessionInfo{
 			ID: id, ClassID: state.Class.ID, ArticleID: article.ID, Title: article.Title,
 			Mode: mode, DurationMinutes: req.DurationMinutes, Allowed: true, StartedAt: stamp, CreatedAt: stamp,
+			EnMin: enMin, EnMax: enMax, ZhMin: zhMin, ZhMax: zhMax,
+			CharsPerLine: charsPerLine,
 		})
 		return
 	}
@@ -306,9 +363,14 @@ func (s *Server) handleTypingSessions(w http.ResponseWriter, r *http.Request, se
 		return
 	}
 	rows, err := s.db.QueryContext(r.Context(),
-		`SELECT id, class_id, COALESCE(article_id, 0), title, mode, duration_minutes, allowed,
-		        COALESCE(started_at, ''), COALESCE(ended_at, ''), created_at
-		   FROM typing_session WHERE class_id = ? ORDER BY id DESC LIMIT 50`, state.Class.ID)
+		`SELECT ts.id, ts.class_id, COALESCE(ts.article_id, 0), ts.title, ts.mode, ts.duration_minutes, ts.allowed,
+		        COALESCE(ts.started_at, ''), COALESCE(ts.ended_at, ''), ts.created_at,
+		        COALESCE(c.en_min, 80), COALESCE(c.en_max, 120),
+		        COALESCE(c.zh_min, 10), COALESCE(c.zh_max, 20),
+		        COALESCE(c.chars_per_line, 80)
+		   FROM typing_session ts
+		   LEFT JOIN typing_session_config c ON c.session_id = ts.id
+		  WHERE ts.class_id = ? ORDER BY ts.id DESC LIMIT 50`, state.Class.ID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", "Could not load typing history.")
 		return
@@ -319,7 +381,9 @@ func (s *Server) handleTypingSessions(w http.ResponseWriter, r *http.Request, se
 		var item typingSessionInfo
 		var allowed int
 		if err := rows.Scan(&item.ID, &item.ClassID, &item.ArticleID, &item.Title, &item.Mode,
-			&item.DurationMinutes, &allowed, &item.StartedAt, &item.EndedAt, &item.CreatedAt); err != nil {
+			&item.DurationMinutes, &allowed, &item.StartedAt, &item.EndedAt, &item.CreatedAt,
+			&item.EnMin, &item.EnMax, &item.ZhMin, &item.ZhMax,
+			&item.CharsPerLine); err != nil {
 			writeError(w, http.StatusInternalServerError, "internal_error", "Could not load typing history.")
 			return
 		}
@@ -447,13 +511,18 @@ func (s *Server) handleTypingCurrent(w http.ResponseWriter, r *http.Request, ses
 		allowed  int
 	)
 	err := s.db.QueryRowContext(r.Context(),
-		`SELECT id, class_id, COALESCE(article_id, 0), title, snapshot_json, mode, duration_minutes, allowed,
-		        COALESCE(started_at, ''), COALESCE(ended_at, ''), created_at
-		   FROM typing_session
-		  WHERE class_id = ? AND ended_at IS NULL
-		  ORDER BY id DESC LIMIT 1`, classID,
+		`SELECT ts.id, ts.class_id, COALESCE(ts.article_id, 0), ts.title, ts.snapshot_json, ts.mode,
+		        ts.duration_minutes, ts.allowed, COALESCE(ts.started_at, ''), COALESCE(ts.ended_at, ''),
+		        ts.created_at, COALESCE(c.en_min, 80),
+		        COALESCE(c.en_max, 120), COALESCE(c.zh_min, 10), COALESCE(c.zh_max, 20),
+		        COALESCE(c.chars_per_line, 80)
+		   FROM typing_session ts
+		   LEFT JOIN typing_session_config c ON c.session_id = ts.id
+		  WHERE ts.class_id = ? AND ts.ended_at IS NULL
+		  ORDER BY ts.id DESC LIMIT 1`, classID,
 	).Scan(&item.ID, &item.ClassID, &item.ArticleID, &item.Title, &snapshot, &item.Mode,
-		&item.DurationMinutes, &allowed, &item.StartedAt, &item.EndedAt, &item.CreatedAt)
+		&item.DurationMinutes, &allowed, &item.StartedAt, &item.EndedAt, &item.CreatedAt,
+		&item.EnMin, &item.EnMax, &item.ZhMin, &item.ZhMax, &item.CharsPerLine)
 	if errors.Is(err, sql.ErrNoRows) {
 		writeJSON(w, http.StatusOK, map[string]any{"active": false})
 		return
@@ -480,6 +549,21 @@ func (s *Server) handleTypingCurrent(w http.ResponseWriter, r *http.Request, ses
 		hasResult = true
 	}
 	out := map[string]any{"active": true, "session": item, "article": article}
+	if item.Mode != "fixed" {
+		rows, err := s.db.QueryContext(r.Context(),
+			`SELECT id, title, body, language, updated_at FROM typing_article ORDER BY id`)
+		if err == nil {
+			list := make([]typingArticleInfo, 0, 16)
+			for rows.Next() {
+				var entry typingArticleInfo
+				if rows.Scan(&entry.ID, &entry.Title, &entry.Body, &entry.Language, &entry.UpdatedAt) == nil {
+					list = append(list, entry)
+				}
+			}
+			rows.Close()
+			out["articles"] = list
+		}
+	}
 	if hasResult {
 		out["result"] = result
 	}
@@ -500,16 +584,23 @@ func (s *Server) handleTypingResult(w http.ResponseWriter, r *http.Request, sess
 	}
 	classID := s.sessionClassID(r.Context(), sess)
 	var (
-		sessionClass int64
-		snapshot     []byte
-		allowed      int
-		startedAt    string
-		duration     int
+		sessionClass               int64
+		snapshot                   []byte
+		allowed                    int
+		startedAt                  string
+		duration                   int
+		mode                       string
+		enMin, enMax, zhMin, zhMax int
 	)
 	err := s.db.QueryRowContext(r.Context(),
-		`SELECT class_id, snapshot_json, allowed, COALESCE(started_at, ''), duration_minutes
-		   FROM typing_session WHERE id = ? AND ended_at IS NULL`, req.SessionID,
-	).Scan(&sessionClass, &snapshot, &allowed, &startedAt, &duration)
+		`SELECT ts.class_id, ts.snapshot_json, ts.allowed, COALESCE(ts.started_at, ''), ts.duration_minutes, ts.mode,
+		        COALESCE(c.en_min, 80), COALESCE(c.en_max, 120), COALESCE(c.zh_min, 10),
+		        COALESCE(c.zh_max, 20)
+		   FROM typing_session ts
+		   LEFT JOIN typing_session_config c ON c.session_id = ts.id
+		  WHERE ts.id = ? AND ts.ended_at IS NULL`, req.SessionID,
+	).Scan(&sessionClass, &snapshot, &allowed, &startedAt, &duration, &mode,
+		&enMin, &enMax, &zhMin, &zhMax)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && sessionClass != classID) {
 		writeError(w, http.StatusNotFound, "session_not_found", "Typing session not found.")
 		return
@@ -527,7 +618,21 @@ func (s *Server) handleTypingResult(w http.ResponseWriter, r *http.Request, sess
 		return
 	}
 	var article typingArticleInfo
-	_ = json.Unmarshal(snapshot, &article)
+	if mode == "fixed" || req.ArticleID == 0 {
+		_ = json.Unmarshal(snapshot, &article)
+	} else {
+		err := s.db.QueryRowContext(r.Context(),
+			`SELECT id, title, body, language, updated_at FROM typing_article WHERE id = ?`, req.ArticleID,
+		).Scan(&article.ID, &article.Title, &article.Body, &article.Language, &article.UpdatedAt)
+		if errors.Is(err, sql.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "article_not_found", "Article not found.")
+			return
+		}
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "internal_error", "Could not save the result.")
+			return
+		}
+	}
 	target := []rune(article.Body)
 	typed := []rune(req.Text)
 	if len(typed) > len(target) {
@@ -561,6 +666,11 @@ func (s *Server) handleTypingResult(w http.ResponseWriter, r *http.Request, sess
 	if minutes > 0 {
 		wpm = math.Round(units/minutes*10) / 10
 	}
+	standardMin, standardMax := enMin, enMax
+	if article.Language == "zh" {
+		standardMin, standardMax = zhMin, zhMax
+	}
+	passed := wpm >= float64(standardMin)
 	stamp := now()
 	result, err := s.db.ExecContext(r.Context(),
 		`INSERT INTO typing_result(session_id, student_id, wpm, correct, errors, elapsed_ms, submitted_at)
@@ -580,9 +690,74 @@ func (s *Server) handleTypingResult(w http.ResponseWriter, r *http.Request, sess
 		_ = s.db.QueryRowContext(r.Context(),
 			`SELECT wpm, submitted_at FROM typing_result WHERE session_id = ? AND student_id = ?`,
 			req.SessionID, sess.StudentID).Scan(&existingWPM, &existingAt)
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "wpm": existingWPM, "submittedAt": existingAt})
+		existingPassed := existingWPM >= float64(standardMin)
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok": true, "wpm": existingWPM, "submittedAt": existingAt, "passed": existingPassed,
+			"standardMin": standardMin, "standardMax": standardMax,
+		})
 		return
 	}
 	s.publish(r.Context(), "typing.result", map[string]any{"sessionId": req.SessionID, "studentId": sess.StudentID, "wpm": wpm})
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "wpm": wpm, "submittedAt": stamp})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok": true, "wpm": wpm, "submittedAt": stamp, "passed": passed,
+		"standardMin": standardMin, "standardMax": standardMax,
+	})
+}
+
+type typingConfigRequest struct {
+	ArticleID       int64  `json:"articleId"`
+	Mode            string `json:"mode"`
+	DurationMinutes int    `json:"durationMinutes"`
+	EnMin           int    `json:"enMin"`
+	EnMax           int    `json:"enMax"`
+	ZhMin           int    `json:"zhMin"`
+	ZhMax           int    `json:"zhMax"`
+	CharsPerLine    int    `json:"charsPerLine"`
+}
+
+func typingConfigKey(classID int64) string {
+	return "typing_config_" + strconv.FormatInt(classID, 10)
+}
+
+func (s *Server) handleTypingConfig(w http.ResponseWriter, r *http.Request, sess session) {
+	if !requireTeacher(w, sess) {
+		return
+	}
+	state, err := s.readClassroom(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "Could not load the typing configuration.")
+		return
+	}
+	value := s.readStringSetting(r.Context(), typingConfigKey(state.Class.ID))
+	var config typingConfigRequest
+	if value == "" || json.Unmarshal([]byte(value), &config) != nil {
+		writeJSON(w, http.StatusOK, map[string]any{})
+		return
+	}
+	writeJSON(w, http.StatusOK, config)
+}
+
+func (s *Server) handleSaveTypingConfig(w http.ResponseWriter, r *http.Request, sess session) {
+	if !requireTeacher(w, sess) {
+		return
+	}
+	var req typingConfigRequest
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	state, err := s.readClassroom(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "Could not save the typing configuration.")
+		return
+	}
+	raw, err := json.Marshal(req)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "Could not save the typing configuration.")
+		return
+	}
+	if err := s.writeStringSetting(r.Context(), typingConfigKey(state.Class.ID), string(raw)); err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "Could not save the typing configuration.")
+		return
+	}
+	writeJSON(w, http.StatusOK, req)
 }

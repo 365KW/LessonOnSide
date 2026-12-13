@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -82,6 +83,42 @@ func validateQuizModules(raw json.RawMessage) error {
 				return fmt.Errorf("question %d needs a boolean answer", index+1)
 			}
 		case "fill":
+			title, _ := module["title"].(string)
+			blanks, _ := module["blanks"].([]any)
+			if len(blanks) > 0 {
+				known := map[int]bool{}
+				for _, raw := range blanks {
+					blank, ok := raw.(map[string]any)
+					if !ok {
+						return fmt.Errorf("question %d has an invalid blank", index+1)
+					}
+					idValue, ok := blank["id"].(float64)
+					if !ok || idValue != float64(int(idValue)) || idValue <= 0 {
+						return fmt.Errorf("question %d has an invalid blank id", index+1)
+					}
+					id := int(idValue)
+					answers, ok := blank["answers"].([]any)
+					hasAnswer := false
+					for _, value := range answers {
+						if text, ok := value.(string); ok && strings.TrimSpace(text) != "" {
+							hasAnswer = true
+						}
+					}
+					if !ok || !hasAnswer {
+						return fmt.Errorf("question %d blank %d needs an answer", index+1, id)
+					}
+					if !strings.Contains(title, fmt.Sprintf("{%d}", id)) {
+						return fmt.Errorf("question %d blank %d is not used in the prompt", index+1, id)
+					}
+					known[id] = true
+				}
+				for _, id := range promptBlankIDs(title) {
+					if !known[id] {
+						return fmt.Errorf("question %d blank %d has no answer", index+1, id)
+					}
+				}
+				break
+			}
 			answer, _ := module["answer"].(string)
 			pattern, _ := module["pattern"].(string)
 			if strings.TrimSpace(answer) == "" && strings.TrimSpace(pattern) == "" {
@@ -108,8 +145,59 @@ func publicQuizModules(raw []byte) ([]map[string]any, error) {
 		delete(module, "correct")
 		delete(module, "answer")
 		delete(module, "pattern")
+		if blanks, ok := module["blanks"].([]any); ok {
+			for _, raw := range blanks {
+				if blank, ok := raw.(map[string]any); ok {
+					delete(blank, "answers")
+				}
+			}
+		}
 	}
 	return modules, nil
+}
+
+var blankPattern = regexp.MustCompile(`\{(\d+)\}`)
+
+func promptBlankIDs(prompt string) []int {
+	seen := map[int]bool{}
+	ids := make([]int, 0, 4)
+	for _, match := range blankPattern.FindAllStringSubmatch(prompt, -1) {
+		id, err := strconv.Atoi(match[1])
+		if err == nil && id > 0 && !seen[id] {
+			seen[id] = true
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
+func normalizeQuizAnswer(text string, ignoreCase, ignoreWidth bool) string {
+	if ignoreWidth {
+		var builder strings.Builder
+		for _, char := range text {
+			switch {
+			case char == '\u3000':
+				builder.WriteRune(' ')
+			case char >= '\uff01' && char <= '\uff5e':
+				builder.WriteRune(char - 0xfee0)
+			default:
+				builder.WriteRune(char)
+			}
+		}
+		text = builder.String()
+	}
+	if ignoreCase {
+		text = strings.ToLower(text)
+	}
+	return strings.TrimSpace(text)
+}
+
+func quizBoolDefault(module map[string]any, key string) bool {
+	value, ok := module[key].(bool)
+	if !ok {
+		return true
+	}
+	return value
 }
 
 func (s *Server) loadQuiz(ctx context.Context, id int64) (quizInfo, error) {
@@ -396,11 +484,6 @@ func (s *Server) handlePublishQuiz(w http.ResponseWriter, r *http.Request, sess 
 		writeError(w, http.StatusInternalServerError, "internal_error", "Could not publish testing.")
 		return
 	}
-	if !state.LessonActive {
-		writeError(w, http.StatusConflict, "lesson_inactive", "Start the lesson before publishing content.")
-		return
-	}
-
 	tx, err := s.db.BeginTx(r.Context(), nil)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", "Could not publish testing.")
@@ -674,6 +757,32 @@ func gradeQuizModule(module map[string]any, answer any) bool {
 		given, _ := answer.(bool)
 		return given == correct
 	case "fill":
+		if blanks, ok := module["blanks"].([]any); ok && len(blanks) > 0 {
+			given, _ := answer.(map[string]any)
+			ignoreCase := quizBoolDefault(module, "ignoreCase")
+			ignoreWidth := quizBoolDefault(module, "ignoreWidth")
+			for _, raw := range blanks {
+				blank, _ := raw.(map[string]any)
+				idValue, _ := blank["id"].(float64)
+				text, _ := given[strconv.Itoa(int(idValue))].(string)
+				if strings.TrimSpace(text) == "" {
+					return false
+				}
+				accepted, _ := blank["answers"].([]any)
+				matched := false
+				for _, value := range accepted {
+					want, _ := value.(string)
+					if normalizeQuizAnswer(text, ignoreCase, ignoreWidth) == normalizeQuizAnswer(want, ignoreCase, ignoreWidth) {
+						matched = true
+						break
+					}
+				}
+				if !matched {
+					return false
+				}
+			}
+			return true
+		}
 		given, _ := answer.(string)
 		if pattern, _ := module["pattern"].(string); strings.TrimSpace(pattern) != "" {
 			re, err := regexp.Compile(pattern)

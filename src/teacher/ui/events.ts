@@ -30,7 +30,7 @@ export function useTeacherEvents(enabled: boolean) {
       'student.updated', 'machine.updated', 'enrollment.requested', 'enrollment.resolved',
       'message.new', 'mute.updated', 'quick-response.started', 'quick-response.answered', 'quick-response.ended',
       'typing.started', 'typing.updated', 'typing.ended', 'typing.result',
-      'guide.submitted', 'quiz.submitted', 'student.removed'
+      'guide.submitted', 'quiz.submitted', 'student.removed', 'homework.updated'
     ].forEach((type) => source.addEventListener(type, () => schedule(type)));
     return () => {
       source.close();

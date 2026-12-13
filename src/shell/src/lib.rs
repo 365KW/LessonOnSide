@@ -131,31 +131,6 @@ fn find_binary() -> Option<PathBuf> {
     found
 }
 
-#[tauri::command]
-async fn open_software_info(app: tauri::AppHandle, query: String) -> Result<(), String> {
-    if let Some(window) = app.get_webview_window("software") {
-        let _ = window.show();
-        let _ = window.set_focus();
-        return Ok(());
-    }
-
-    let query = query.trim().trim_start_matches('?');
-    let target = if query.is_empty() {
-        "software.html".to_string()
-    } else {
-        format!("software.html?{query}")
-    };
-
-    tauri::WebviewWindowBuilder::new(&app, "software", tauri::WebviewUrl::App(target.into()))
-        .title("Software information")
-        .inner_size(560.0, 460.0)
-        .center()
-        .build()
-        .map_err(|err| err.to_string())?;
-
-    Ok(())
-}
-
 /// Builds and runs a client window.
 ///
 /// `spawn_sidecar` is true for the teacher client: it may start a local
@@ -164,8 +139,7 @@ pub fn run(context: tauri::Context<tauri::Wry>, spawn_sidecar: bool) -> tauri::R
     let app = tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             device::device_fingerprint,
-            daemon_url,
-            open_software_info
+            daemon_url
         ])
         .setup(move |app| {
             let child = if spawn_sidecar {

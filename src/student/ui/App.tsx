@@ -6,6 +6,7 @@ import { loadClassroom } from './classroom';
 import StudentLayout from './components/StudentLayout';
 import DmPage from './pages/DmPage';
 import GuidePage from './pages/GuidePage';
+import HomeworkPage from './pages/HomeworkPage';
 import HomePage from './pages/HomePage';
 import LoginPage from './pages/LoginPage';
 import ProfilePage from './pages/ProfilePage';
@@ -90,6 +91,7 @@ export default function App() {
         <Route path="/guide" element={<GuidePage />} />
         <Route path="/testing" element={<TestingPage />} />
         <Route path="/typing" element={<TypingPage />} />
+        <Route path="/homework" element={<HomeworkPage />} />
         <Route path="/dm" element={<DmPage />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />

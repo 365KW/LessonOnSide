@@ -1,0 +1,8 @@
+.message-box.spaced{margin-top:18px}
+.system-message{margin-bottom:12px}
+.system-message:last-child{margin-bottom:0}
+.message-kind{display:block;margin-bottom:5px;color:var(--ink);font-size:11px;letter-spacing:.04em;text-transform:uppercase}
+.message-scroll{flex:1;min-height:0;max-height:280px;overflow:auto;display:grid;gap:10px;padding-right:4px}
+.message-scroll .message-box{margin:0}
+.message-scroll .message-text{display:block}
+.message-scroll time{display:block;margin-top:3px;font-size:11px;color:var(--muted)}

@@ -5,6 +5,7 @@ import { API } from './api';
 import AppLayout from './components/AppLayout';
 import ClassroomPage from './pages/ClassroomPage';
 import GuidesPage from './pages/GuidesPage';
+import HomeworkPage from './pages/HomeworkPage';
 import QuickResponsePage from './pages/QuickResponsePage';
 import LoginPage from './pages/LoginPage';
 import ManagementPage from './pages/ManagementPage';
@@ -82,6 +83,7 @@ export default function App() {
         <Route path="/testing" element={<TestingPage />} />
         <Route path="/typing" element={<TypingPage />} />
         <Route path="/quick-response" element={<QuickResponsePage />} />
+        <Route path="/homework" element={<HomeworkPage />} />
         <Route path="/messages" element={<MessagesPage />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />

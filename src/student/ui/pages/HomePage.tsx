@@ -1,73 +1,91 @@
 import { useNavigate } from 'react-router-dom';
 import { formatTime } from '../../../shared/format';
+import { instructionHtml } from '../../../shared/instruction';
 import { useI18n } from '../../../shared/i18n';
 import { useStudentStore } from '../store';
 
-const EVENT_LABELS: Record<string, string> = { class: 'Classroom', guide: 'Guide', testing: 'Testing', typing: 'Typing', quickResponse: 'Quick response', points: 'Points' };
+const EVENT_LABELS: Record<string, string> = {
+  class: 'ui.common.classroom',
+  guide: 'ui.common.guide',
+  testing: 'ui.common.testing',
+  typing: 'ui.common.typing',
+  quickResponse: 'ui.common.quickResponse',
+  points: 'ui.common.points'
+};
 
-function escapeHtml(value: string) {
-  return value.replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char] || char));
-}
-
-function instructionHtml(text: string) {
-  return text.split(/\r?\n/).map((line) => {
-    let out = escapeHtml(line);
-    out = out.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
-    out = out.replace(/\[(.+?)]\((home|guide|testing|typing|dm|profile)\)/g, '<button type="button" class="instruction-link" data-jump="$2">$1</button>');
-    return out;
-  }).join('<br>');
-}
+const EVENT_TEXT: Record<string, string> = {
+  'Lesson started.': 'ui.session.started',
+  'Lesson ended.': 'ui.session.ended'
+};
 
 export default function HomePage() {
   const { t } = useI18n();
   const navigate = useNavigate();
   const events = useStudentStore((s) => s.events);
-  const instructions = useStudentStore((s) => s.lessonTopic);
+  const topic = useStudentStore((s) => s.lessonTopic);
+  const tasks = useStudentStore((s) => s.tasks);
+
+  const rows = [
+    { key: 'guide', no: '01', title: t('ui.common.guide'), desc: t('ui.teacher.guides.description'), done: tasks.guide, action: t('ui.student.home.openGuide'), to: '/guide' },
+    { key: 'testing', no: '02', title: t('ui.common.testing'), desc: t('ui.teacher.testing.description'), done: tasks.testing, action: t(tasks.testing ? 'ui.student.home.reviewTesting' : 'ui.student.home.startTesting'), to: '/testing' },
+    { key: 'typing', no: '03', title: t('ui.common.typing'), desc: t('ui.teacher.typing.description'), done: tasks.typing, action: t('ui.student.home.practiceTyping'), to: '/typing' }
+  ];
 
   return (
-    <section className="page active">
+    <section className="page active dashboard">
+      <header className="dash-head">
+        <h1>{t('ui.common.classroom')}</h1>
+      </header>
+
       <div className="home-top">
-        <article className="home-card">
-          <div><h2>Guide</h2><p>Read the guide your teacher sent.</p></div>
-          <div className="card-bottom"><span className="card-index">01</span><button className="card-btn" type="button" onClick={() => navigate('/guide')}>Open guide</button></div>
-        </article>
-        <article className="home-card testing-card">
-          <div><h2>Testing</h2><p>Open the testing your teacher sent.</p></div>
-          <div className="card-bottom"><span className="card-index">02</span><button className="card-btn" type="button" onClick={() => navigate('/testing')}>Open testing</button></div>
-        </article>
-        <article className="home-card">
-          <div><h2>Typing</h2><p>Practice the typing article.</p></div>
-          <div className="card-bottom"><span className="card-index">03</span><button className="card-btn" type="button" onClick={() => navigate('/typing')}>Practice typing</button></div>
-        </article>
+        {rows.map((row) => (
+          <article className="home-card" key={row.key}>
+            <div>
+              <div className="home-card-head">
+                <h2>{row.title}</h2>
+                {row.done ? <span className="card-tag done">{t('ui.common.completed')}</span> : null}
+              </div>
+              <p>{row.desc}</p>
+            </div>
+            <div className="card-bottom">
+              <span className="card-index">{row.no}</span>
+              <button className="card-btn" type="button" onClick={() => navigate(row.to)}>{row.action}</button>
+            </div>
+          </article>
+        ))}
       </div>
 
       <div className="home-bottom">
         <section className="panel classroom-instructions-panel">
-          <div className="panel-head"><h2>Classroom instructions</h2></div>
-          {String(instructions || '').trim() ? (
+          <div className="panel-head"><h2>{t('ui.teacher.classroom.courseDescription')}</h2></div>
+          {String(topic || '').trim() ? (
             <div
               className="instruction-rendered markdown-body"
               onClick={(event) => {
                 const target = (event.target as HTMLElement).closest('[data-jump]') as HTMLElement | null;
-                if (target) navigate('/' + target.dataset.jump);
+                const jump = target?.dataset['jump'];
+                if (jump) navigate('/' + jump);
               }}
-              dangerouslySetInnerHTML={{ __html: instructionHtml(String(instructions)) }}
+              dangerouslySetInnerHTML={{ __html: instructionHtml(String(topic)) }}
             />
           ) : (
-            <div className="instruction-rendered markdown-body hint">{t('Teacher instructions will appear here.')}</div>
+            <div className="instruction-rendered markdown-body hint">{t('ui.teacher.classroom.noCourseDescription')}</div>
           )}
         </section>
 
         <section className="panel system-messages-panel">
-          <div className="panel-head"><h2>System messages</h2></div>
+          <div className="panel-head"><h2>{t('ui.student.home.systemMessages')}</h2><span>{events.length}</span></div>
           <div className="message-scroll">
-            {events.length ? events.map((event: any) => (
-              <div className={`message-box system-message ${event.kind || ''}`} key={event.id}>
-                <strong className="message-kind">{t(EVENT_LABELS[event.kind] || 'Classroom')}</strong>
-                <span className="message-text">{event.text}</span>
-                {event.at ? <time>{formatTime(event.at)}</time> : null}
-              </div>
-            )) : <p className="hint">{t('No messages yet.')}</p>}
+            {events.length ? events.slice().reverse().map((event) => {
+              const textKey = EVENT_TEXT[event.text];
+              return (
+                <div className={`message-box system-message ${event.kind || ''}`} key={event.id}>
+                  <strong className="message-kind">{t(EVENT_LABELS[event.kind] || 'ui.common.classroom')}</strong>
+                  <span className="message-text">{textKey ? t(textKey) : event.text}</span>
+                  {event.at ? <time>{formatTime(event.at)}</time> : null}
+                </div>
+              );
+            }) : <p className="hint">{t('ui.common.noMessages')}</p>}
           </div>
         </section>
       </div>

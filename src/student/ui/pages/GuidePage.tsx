@@ -3,7 +3,9 @@ import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { apiMessage } from '../../../shared/errors';
 import { formatTime } from '../../../shared/format';
+import { RefreshIcon } from '../../../shared/icons';
 import { useI18n } from '../../../shared/i18n';
+import type { GuideAssignmentDetail, GuideAssignmentSummary, GuideBlock } from '../../../shared/types';
 import { API } from '../api';
 import { useLosRefresh } from '../events';
 import { useStudentStore } from '../store';
@@ -13,20 +15,21 @@ export default function GuidePage() {
   const { message } = AntApp.useApp();
   const navigate = useNavigate();
   const markTask = useStudentStore((s) => s.markTask);
-  const [assignments, setAssignments] = useState<any[]>([]);
+  const [assignments, setAssignments] = useState<GuideAssignmentSummary[]>([]);
   const [activeId, setActiveId] = useState(0);
-  const [detail, setDetail] = useState<any>(null);
+  const [detail, setDetail] = useState<GuideAssignmentDetail | null>(null);
   const [note, setNote] = useState('');
   const [fill, setFill] = useState('');
+  const [refreshing, setRefreshing] = useState(false);
 
   const openList = useCallback(async () => {
     try {
       const data = await API.guides();
       const list = Array.isArray(data.guides) ? data.guides : [];
       setAssignments(list);
-      setDetail((current: any) => current && list.some((item: any) => Number(item.id) === Number(activeId)) ? current : null);
-      if (detail && !list.some((item: any) => Number(item.id) === Number(activeId))) setActiveId(0);
-    } catch (err: any) {
+      setDetail((current) => current && list.some((item) => Number(item.id) === Number(activeId)) ? current : null);
+      if (detail && !list.some((item) => Number(item.id) === Number(activeId))) setActiveId(0);
+    } catch (err) {
       message.error(apiMessage(err, t, API.base()));
     }
   }, [activeId, detail, t]);
@@ -38,7 +41,7 @@ export default function GuidePage() {
       setActiveId(id);
       setNote('');
       setFill('');
-    } catch (err: any) {
+    } catch (err) {
       message.error(apiMessage(err, t, API.base()));
     }
   }, [t]);
@@ -52,18 +55,34 @@ export default function GuidePage() {
     openList();
   }
 
+  async function refresh() {
+    if (refreshing) return;
+    setRefreshing(true);
+    try {
+      if (detail && activeId) {
+        const pendingFill = fill;
+        await openAssignment(activeId);
+        if (pendingFill) setFill(pendingFill);
+      } else {
+        await openList();
+      }
+    } finally {
+      setRefreshing(false);
+    }
+  }
+
   async function answer(value: unknown) {
     if (!detail) return;
     try {
       const result = await API.guideAnswer(activeId, detail.blockIndex, value);
       if (!result.correct) {
-        setNote(t('Not correct. Try again.'));
+        setNote(t('ui.student.testing.retry'));
         return;
       }
       setDetail(await API.guideAssignment(activeId));
       setNote('');
       setFill('');
-    } catch (err: any) {
+    } catch (err) {
       setNote(apiMessage(err, t, API.base()));
     }
   }
@@ -73,20 +92,20 @@ export default function GuidePage() {
       await API.guideSubmit(activeId);
       markTask('guide');
       setDetail(await API.guideAssignment(activeId));
-      setNote(t('Submitted.'));
-    } catch (err: any) {
+      setNote(t('ui.common.submittedDone'));
+    } catch (err) {
       setNote(apiMessage(err, t, API.base()));
     }
   }
 
-  function renderBlock(block: any, current: boolean, key: number) {
+  function renderBlock(block: GuideBlock, current: boolean, key: number) {
     const kind = block.kind || 'text';
     if (kind === 'html') {
       const doc = `<!doctype html><html lang="${lang}"><head><meta charset="utf-8"><style>${block.css || ''}</style></head><body>${block.html || ''}<script>${block.js || ''}<\/script></body></html>`;
       return (
         <section className="guide-block" key={key}>
           <iframe className="guide-module" title={block.title || 'Guide content'} sandbox="allow-scripts" srcDoc={doc} />
-          {current ? <div className="inline-actions"><Button type="primary" onClick={() => answer(null)}>{t('Continue')}</Button></div> : null}
+          {current ? <div className="inline-actions"><Button type="primary" onClick={() => answer(null)}>{t('ui.common.continue')}</Button></div> : null}
         </section>
       );
     }
@@ -98,9 +117,9 @@ export default function GuidePage() {
           {current ? (
             <div className="settings-control">
               <Input value={fill} onChange={(event) => setFill(event.target.value)} />
-              <Button onClick={() => answer(fill)}>{t('Check')}</Button>
+              <Button onClick={() => answer(fill)}>{t('ui.student.testing.check')}</Button>
             </div>
-          ) : <p className="hint">{t('Answered')}</p>}
+          ) : <p className="hint">{t('ui.student.testing.answered')}</p>}
         </section>
       );
     }
@@ -111,7 +130,7 @@ export default function GuidePage() {
           <h3>{block.title || ''}</h3>
           <p>{block.prompt || ''}</p>
           <div className="guide-options">
-            {options.map((option: unknown, index: number) => current
+            {options.map((option, index) => current
               ? <Button key={index} onClick={() => answer(index)}>{String(option)}</Button>
               : <span className="guide-option" key={index}>{String(option)}</span>)}
           </div>
@@ -122,7 +141,7 @@ export default function GuidePage() {
       <section className="guide-block" key={key}>
         <h3>{block.title || ''}</h3>
         <div className="guide-text">{block.body || ''}</div>
-        {current ? <div className="inline-actions"><Button type="primary" onClick={() => answer(null)}>{t('Continue')}</Button></div> : null}
+        {current ? <div className="inline-actions"><Button type="primary" onClick={() => answer(null)}>{t('ui.common.continue')}</Button></div> : null}
       </section>
     );
   }
@@ -131,40 +150,46 @@ export default function GuidePage() {
     <section className="page active">
       <header className="ws-bar">
         <div className="ws-left">
-          <button className="ws-icon" type="button" onClick={() => navigate('/home')} aria-label={t('Back')}>←</button>
-          <strong>Guide</strong>
+          <button className="ws-icon" type="button" onClick={() => navigate('/home')} aria-label={t('ui.common.back')}>←</button>
+          <strong>{t('ui.common.guide')}</strong>
+          {detail ? <span className="ws-meta">{t('ui.student.guide.progress', Math.min(Number(detail.blockIndex || 0) + 1, Number(detail.blockCount || 1)), Number(detail.blockCount || 1))}</span> : null}
         </div>
-        <div className="ws-right"><span className="ws-meta">Task</span></div>
+        <div className="ws-right">
+          <button className="ws-icon" type="button" onClick={refresh} disabled={refreshing} title={t('ui.common.refresh')} aria-label={t('ui.common.refresh')}>
+            <RefreshIcon />
+          </button>
+        </div>
       </header>
       <div className="ws-body">
         {detail ? (
           <>
             <div className="assigned-picker">
               <h2>{detail.title}</h2>
-              <Button type="link" onClick={back}>← {t('All guides')}</Button>
+              <span className="ws-meta">{detail.submittedAt ? t('ui.common.submitted') : detail.completed ? t('ui.common.pending') : ''}</span>
+              <Button type="link" onClick={back}>← {t('ui.student.guide.allGuides')}</Button>
             </div>
             <article className="assigned-content">
-              {(Array.isArray(detail.blocks) ? detail.blocks : []).map((block: any, index: number) => index <= Number(detail.blockIndex || 0) ? renderBlock(block, index === Number(detail.blockIndex || 0) && !detail.completed, index) : null)}
+              {(Array.isArray(detail.blocks) ? detail.blocks : []).map((block, index) => index <= Number(detail.blockIndex || 0) ? renderBlock(block, index === Number(detail.blockIndex || 0) && !detail.completed, index) : null)}
               {!detail.submittedAt && (!detail.blocks || !detail.blocks.length || Number(detail.blockIndex) >= detail.blocks.length || detail.completed) ? (
-                <div className="inline-actions"><Button type="primary" onClick={submit}>{t('Submit')}</Button></div>
+                <div className="inline-actions"><Button type="primary" onClick={submit}>{t('ui.common.submit')}</Button></div>
               ) : null}
               <div className="settings-note">{note}</div>
             </article>
           </>
         ) : assignments.length ? (
           <div className="assigned-picker">
-            <h2>{t('Teacher-published guides')}</h2>
+            <h2>{t('ui.student.guide.published')}</h2>
             <div className="assigned-list">
-              {assignments.map((item: any) => (
+              {assignments.map((item) => (
                 <button type="button" key={item.id} onClick={() => openAssignment(item.id)}>
                   <strong>{item.title}</strong>
-                  <span>{item.completed ? t('Completed') : `${item.blockIndex} / ${item.blockCount}`} · {formatTime(item.assignedAt)}</span>
+                  <span>{item.completed ? t('ui.common.completed') : `${item.blockIndex} / ${item.blockCount}`} · {formatTime(item.assignedAt)}</span>
                 </button>
               ))}
             </div>
           </div>
         ) : (
-          <div className="workspace-empty"><Empty description={<><h2>{t('No teacher-published guide')}</h2><p>{t('Choose a guide after the teacher publishes one.')}</p></>} /></div>
+          <div className="workspace-empty"><Empty description={<><h2>{t('ui.student.guide.nonePublished')}</h2><p>{t('ui.student.guide.chooseHint')}</p></>} /></div>
         )}
       </div>
     </section>

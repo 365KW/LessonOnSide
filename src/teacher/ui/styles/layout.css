@@ -1,0 +1,46 @@
+  /* frame */
+  .app{width:100vw;
+    height:100dvh;display:flex;flex-direction:column;overflow:hidden;background:var(--bg)}
+  .topbar{height:62px;flex:none;display:flex;align-items:center;justify-content:space-between;padding:0 22px;border-bottom:2px solid var(--line)}
+  .topbar-left,.topbar-right{display:flex;align-items:center;gap:12px;min-width:0}
+  .teacher-avatar{width:30px;height:30px;border:1.5px solid var(--line);border-radius:50%;display:grid;place-items:center;font-size:12px;font-weight:700;flex:none}
+  .teacher-name{font-weight:700;font-size:15px;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+  .lesson-state.on .lesson-dot{background:var(--ink)}
+  .session-controls{display:flex;align-items:center;gap:9px;min-width:0}
+  .session-controls label{display:flex;align-items:center;gap:5px;font-size:11px;color:var(--muted);white-space:nowrap;min-width:0}
+  .session-controls input{width:150px;min-width:0;max-width:15vw;padding:5px 7px;border:1.5px solid var(--line);border-radius:5px;background:#fff;outline:none;font-size:12px;color:var(--ink)}
+  .status-dot{width:10px;height:10px;border:1.5px solid var(--line);border-radius:50%;background:#fff;flex:none}
+  .session-connection{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);white-space:nowrap}
+  .session-connection .status-dot{width:8px;height:8px;border:0;background:#c0392b}
+  .session-connection.lesson-on{color:var(--ink)}
+  .session-connection.lesson-on .status-dot{background:#2e9e4f}
+  .lesson-timer{font-variant-numeric:tabular-nums;font-weight:600}
+
+  .shell{flex:1;display:flex;min-height:0}
+  .rail{width:76px;flex:none;border-right:2px solid var(--line);display:flex;flex-direction:column;align-items:center;justify-content:space-between;gap:12px;padding:16px 0;overflow-y:auto;overflow-x:hidden}
+  .rail-group{display:flex;flex-direction:column;align-items:center;gap:14px;flex:none}
+  .rail-btn{width:42px;height:42px;flex:none;border:1.5px solid var(--line);border-radius:8px;display:grid;place-items:center;padding:0;background:#fff;color:inherit;text-decoration:none}
+  .rail-btn svg{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+  .rail-btn.active{background:var(--ink);color:#fff}
+  .rail-btn.plain{border-color:transparent}
+
+  .main{flex:1;min-width:0;display:flex;flex-direction:column;min-height:0}
+  .msg-layout,.inter-grid{min-width:0}
+  .threads,.chat,.quiz-editor,.typing-main{min-width:0}
+  .page{display:none;flex:1;min-height:0;min-width:0}
+  .page.active{display:flex;flex-direction:column}
+  .page-scroll{flex:1;min-height:0;overflow:auto;padding:26px 30px 34px}
+  .page-bar{flex:none;display:flex;align-items:center;justify-content:space-between;gap:14px;padding:14px 22px;border-bottom:2px solid var(--line);flex-wrap:wrap}
+  .page-bar-left{display:flex;align-items:center;gap:10px;min-width:0;flex-wrap:wrap}
+  .page-bar h1{font-size:20px;margin:0;letter-spacing:-.01em}
+  .page-bar .muted{font-size:12px}
+  .page-bar-actions{display:flex;gap:8px;flex-wrap:wrap}
+  .page-bar-actions button{padding:7px 13px;font-size:13px;border-radius:5px}
+
+  .badge.live,.badge.published{background:var(--ink);color:#fff;border-color:var(--ink)}
+.rail-btn{position:relative}
+.rail-dot{position:absolute;top:5px;right:5px;width:8px;height:8px;border-radius:50%;background:#c0392b;border:1.5px solid #fff}
+.topbar-icon{width:30px;height:30px;padding:0;border:1.5px solid var(--line);border-radius:6px;background:#fff;display:grid;place-items:center;color:var(--ink)}
+.topbar-icon svg{display:block}
+.topbar-icon:disabled{opacity:.5}

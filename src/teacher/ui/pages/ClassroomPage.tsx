@@ -1,10 +1,23 @@
-import { App as AntApp, Button, Empty, Input, Select } from 'antd';
-import { useEffect, useMemo, useState } from 'react';
+import { App as AntApp, Button, Empty, Input, Modal, Select } from 'antd';
+import type { TextAreaRef } from 'antd/es/input/TextArea';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { CSSProperties } from 'react';
 import { useI18n } from '../../../shared/i18n';
+import { instructionHtml } from '../../../shared/instruction';
 import { apiMessage } from '../../../shared/errors';
 import { pad } from '../../../shared/format';
+import type { ClassroomSnapshot, PresenceInfo } from '../../../shared/types';
 import { API } from '../api';
+import { seatLayout } from '../seatOrder';
 import { useTeacherStore } from '../store';
+
+const DESC_LINKS: [string, string][] = [
+  ['Guide', 'guide'],
+  ['Testing', 'testing'],
+  ['Typing', 'typing'],
+  ['Home', 'home'],
+  ['Profile', 'profile']
+];
 
 export default function ClassroomPage() {
   const { t } = useI18n();
@@ -14,6 +27,8 @@ export default function ClassroomPage() {
   const classes = useTeacherStore((s) => s.classes);
   const seatCount = useTeacherStore((s) => s.seatCount);
   const seatColumns = useTeacherStore((s) => s.seatColumns);
+  const seatRows = useTeacherStore((s) => s.seatRows);
+  const seatHostnames = useTeacherStore((s) => s.seatHostnames);
   const machines = useTeacherStore((s) => s.machines);
   const presence = useTeacherStore((s) => s.presence);
   const lessonActive = useTeacherStore((s) => s.lessonActive);
@@ -22,38 +37,53 @@ export default function ClassroomPage() {
   const [query, setQuery] = useState('');
   const [busy, setBusy] = useState(false);
   const [topic, setTopic] = useState(lessonTopic);
+  const [descOpen, setDescOpen] = useState(false);
+  const areaRef = useRef<TextAreaRef>(null);
 
   useEffect(() => { setTopic(lessonTopic); }, [lessonTopic]);
 
   const total = useMemo(() => {
-    const highest = presence.reduce((max: number, item: any) => Math.max(max, Number(item.seat) || 0), 0);
+    const highest = presence.reduce((max, item) => Math.max(max, Number(item.seat) || 0), 0);
     return Math.max(seatCount || 60, highest);
   }, [presence, seatCount]);
 
-  const presenceForSeat = (seat: number) => presence.find((item: any) => Number(item.seat) === seat) || null;
+  const presenceForSeat = (seat: number): PresenceInfo | null => presence.find((item) => Number(item.seat) === seat) || null;
+
+  const layout = useMemo(
+    () => seatLayout(total, seatColumns || 10, seatRows),
+    [total, seatColumns, seatRows]
+  );
+  const { columns, rows: rowCount, positions } = layout;
+
+  const seatTracks = useMemo(() => {
+    const tracks: string[] = [];
+    for (let col = 0; col < columns; col++) tracks.push('minmax(0,1fr)');
+    return tracks.join(' ');
+  }, [columns]);
 
   const seats = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const rows: { seat: number; presence: any; machine: string }[] = [];
-    for (let seat = 1; seat <= total; seat++) {
+    const rows: { seat: number; presence: PresenceInfo | null; machine: string; hostname: string; row: number; col: number }[] = [];
+    for (const [seat, position] of positions) {
       const item = presenceForSeat(seat);
       const machine = item?.machine || (machines && machines[seat - 1]) || `Machine ${pad(seat)}`;
-      const name = item?.studentName || item?.name || '';
-      if (q && !(name.toLowerCase().includes(q) || machine.toLowerCase().includes(q) || String(seat) === q || pad(seat) === q)) continue;
-      rows.push({ seat, presence: item, machine });
+      const hostname = seatHostnames[seat] || '';
+      const name = item?.studentName || '';
+      if (q && !(name.toLowerCase().includes(q) || machine.toLowerCase().includes(q) || hostname.toLowerCase().includes(q) || String(seat) === q || pad(seat) === q)) continue;
+      rows.push({ seat, presence: item, machine, hostname, ...position });
     }
     return rows;
-  }, [query, total, presence, machines]);
+  }, [query, positions, presence, machines, seatHostnames, t]);
 
   const online = useMemo(() => Array.from({ length: total }, (_, i) => i + 1).filter((seat) => presenceForSeat(seat)).length, [total, presence]);
 
-  async function run(action: () => Promise<any>, success: string) {
+  async function run(action: () => Promise<ClassroomSnapshot>, success: string) {
     if (busy) return;
     setBusy(true);
     try {
       applyClassroom(await action());
       message.success(success);
-    } catch (err: any) {
+    } catch (err) {
       message.error(apiMessage(err, t, API.base()));
     } finally {
       setBusy(false);
@@ -61,89 +91,128 @@ export default function ClassroomPage() {
   }
 
   function switchClass(value: number) {
-    const target = classes.find((item: any) => Number(item.id) === Number(value));
+    const target = classes.find((item) => Number(item.id) === Number(value));
     if (Number(value) === Number(classId)) return;
     modal.confirm({
-      title: t('Switch class?'),
-      content: t('Students in the current class will be signed out and the lesson will close.'),
-      okText: t('Switch'),
-      cancelText: t('Cancel'),
-      onOk: () => run(() => API.update({ classId: value }), t('Class switched to {0}.', target ? target.name : value))
+      title: t('ui.teacher.management.switchClassConfirm'),
+      content: t('ui.teacher.management.switchClassHint'),
+      okText: t('ui.teacher.management.switch'),
+      cancelText: t('ui.common.cancel'),
+      onOk: () => run(() => API.update({ classId: value }), t('ui.session.classSwitched', target ? target.name : value))
     });
   }
 
   function saveTopic() {
     if (topic.trim() === lessonTopic) return;
-    run(() => API.update({ lessonTopic: topic.trim() }), t('Saved.'));
+    run(() => API.update({ lessonTopic: topic.trim() }), t('ui.common.saved'));
   }
 
-  function release(item: any) {
-    modal.confirm({
-      title: t('Release this machine?'),
-      content: t('{0} will be signed out and can sign in again.', item.studentName),
-      okText: t('Release'),
-      cancelText: t('Cancel'),
-      onOk: () => run(() => API.releaseStudent(item.studentId), t('Machine released.'))
+  function openDescription() {
+    setTopic(lessonTopic);
+    setDescOpen(true);
+  }
+
+  function insertLink(target: string, label: string) {
+    const snippet = `[${t(label)}](${target})`;
+    const area = areaRef.current?.resizableTextArea?.textArea as HTMLTextAreaElement | undefined;
+    const value = topic;
+    if (!area || document.activeElement !== area) {
+      setTopic(`${value}${value && !value.endsWith('\n') ? '\n' : ''}${snippet}`);
+      return;
+    }
+    const start = area.selectionStart ?? value.length;
+    const end = area.selectionEnd ?? value.length;
+    setTopic(`${value.slice(0, start)}${snippet}${value.slice(end)}`);
+    requestAnimationFrame(() => {
+      area.focus();
+      area.setSelectionRange(start + snippet.length, start + snippet.length);
     });
   }
 
   return (
     <section className="page active">
       <header className="page-bar">
-        <div className="page-bar-left"><h1>{t('Classroom')}</h1></div>
+        <div className="page-bar-left"><h1>{t('ui.common.classroom')}</h1></div>
         <div className="page-bar-actions">
+          <Button onClick={openDescription}>{t('ui.teacher.classroom.courseDescription')}</Button>
           {lessonActive ? (
-            <Button danger loading={busy} onClick={() => run(() => API.endLesson(), t('Lesson off.'))}>{t('End lesson')}</Button>
+            <Button danger loading={busy} onClick={() => run(() => API.endLesson(), t('ui.session.lessonOffHint'))}>{t('ui.teacher.classroom.endLesson')}</Button>
           ) : (
-            <Button type="primary" loading={busy} onClick={() => run(() => API.startLesson(), t('Lesson on · {0}', cls))}>{t('Start lesson')}</Button>
+            <Button type="primary" loading={busy} onClick={() => run(() => API.startLesson(), t('ui.session.lessonOnWithTime', cls))}>{t('ui.teacher.classroom.startLesson')}</Button>
           )}
         </div>
       </header>
 
       <div className="class-session session-controls">
         <label>
-          <span>{t('Class')}</span>
+          <span>{t('ui.common.class')}</span>
           <Select
-            value={classId || undefined}
+            value={classId || null}
             style={{ minWidth: 180 }}
             onChange={switchClass}
-            options={classes.filter((item: any) => item && item.id).map((item: any) => ({ value: item.id, label: item.name }))}
+            options={classes.filter((item) => item && item.id).map((item) => ({ value: item.id, label: item.name }))}
           />
-        </label>
-        <label>
-          <span>{t('Lesson topic')}</span>
-          <Input
-            value={topic}
-            onChange={(event) => setTopic(event.target.value)}
-            onPressEnter={saveTopic}
-            placeholder={t('What students should see on their home page.')}
-            style={{ minWidth: 280 }}
-          />
-          <Button onClick={saveTopic} disabled={topic.trim() === lessonTopic}>{t('Save')}</Button>
         </label>
       </div>
 
       <div className="page-scroll">
         <div className="seat-toolbar">
-          <Input.Search allowClear value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t('Search student, machine or seat')} style={{ maxWidth: 320 }} />
+          <Input.Search allowClear value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t('ui.teacher.classroom.search')} style={{ maxWidth: 320 }} />
         </div>
         {seats.length ? (
-          <div className="seat-grid" style={{ ['--seat-cols' as any]: String(seatColumns || 10) }}>
-            {seats.map(({ seat, presence: item, machine }) => (
-              <div key={seat} className={`seat ${item ? 'online' : 'empty'}`} title={machine}>
-                <span className="seat-no">{pad(seat)}</span>
-                <span className="seat-name">{item?.studentName || item?.name || t('Empty machine')}</span>
-                <span className="seat-points">{machine}</span>
-                {item ? <button className="seat-release" type="button" onClick={() => release(item)}>{t('Release')}</button> : null}
-                <span className="seat-marker" />
+          <div className="seat-grid seat-grid-aisles" data-columns={columns} data-rows={rowCount} style={{ '--seat-tracks': seatTracks } as CSSProperties}>
+            {seats.map(({ seat, presence: item, machine, hostname, row, col }) => (
+              <div
+                key={seat}
+                className={`seat ${item ? 'online' : 'empty'}`}
+                style={{ gridColumn: col + 1, gridRow: row + 1 }}
+                title={hostname ? `${hostname} · ${machine}` : machine}
+                aria-label={`${t('ui.common.seat')} ${pad(seat)} · ${item ? t('ui.common.signedIn') : t('ui.common.emptyMachine')} · ${machine}`}
+              >
+                <span className="seat-no">PC-{pad(seat)}</span>
+                <span className="seat-name">{item?.studentName || hostname || t('ui.common.emptyMachine')}</span>
+                <span className="seat-points">{hostname}</span>
               </div>
             ))}
           </div>
         ) : (
-          <Empty description={t('No seats match this filter.')} />
+          <Empty description={t('ui.teacher.classroom.noSeatsMatch')} />
         )}
-        <div className="seat-note">{t('{0} machines · {1} signed in · {2}', total, online, cls || '—')}</div>
+        <div className="seat-note">{t('ui.teacher.classroom.machinesSummary', online)}</div>
       </div>
+
+      <Modal
+        open={descOpen}
+        title={t('ui.teacher.classroom.courseDescription')}
+        okText={t('ui.common.save')}
+        cancelText={t('ui.common.cancel')}
+        okButtonProps={{ disabled: topic.trim() === lessonTopic }}
+        onCancel={() => setDescOpen(false)}
+        onOk={() => { saveTopic(); setDescOpen(false); }}
+        width={640}
+      >
+        <div className="desc-editor">
+          <div className="desc-links">
+            <span>{t('ui.teacher.classroom.insertLink')}</span>
+            {DESC_LINKS.map(([label, target]) => (
+              <button key={target} type="button" className="instruction-link" onClick={() => insertLink(target, label)}>{t(label)}</button>
+            ))}
+          </div>
+          <Input.TextArea
+            ref={areaRef}
+            value={topic}
+            onChange={(event) => setTopic(event.target.value)}
+            placeholder={t('ui.teacher.classroom.featureModulesHint')}
+            autoSize={{ minRows: 5, maxRows: 12 }}
+          />
+          <div className="desc-preview-label">{t('ui.common.preview')}</div>
+          <div className="instruction-rendered markdown-body desc-preview">
+            {topic.trim()
+              ? <div dangerouslySetInnerHTML={{ __html: instructionHtml(topic) }} />
+              : <span className="hint">{t('ui.teacher.classroom.noCourseDescription')}</span>}
+          </div>
+        </div>
+      </Modal>
     </section>
   );
 }

@@ -1,10 +1,12 @@
 import { Input } from 'antd';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import AttachmentCard from '../../../shared/AttachmentCard';
 import { apiMessage } from '../../../shared/errors';
-import { downloadBlob, formatFileSize, formatTime, readFileBase64 } from '../../../shared/format';
+import { downloadBlob, formatTime, readFileBase64 } from '../../../shared/format';
 import { AttachIcon, CloseIcon, SendIcon } from '../../../shared/icons';
 import { useI18n } from '../../../shared/i18n';
+import type { SendMessageBody } from '../../../shared/types';
 import { API } from '../api';
 import { useLosRefresh } from '../events';
 import { useStudentStore } from '../store';
@@ -36,7 +38,7 @@ export default function DmPage() {
         dmMessages: Array.isArray(data.messages) ? data.messages : [],
         dmMutedUntil: data.mutedUntil || ''
       });
-    } catch (err: any) {
+    } catch (err) {
       setNote(apiMessage(err, t, API.base()));
     }
   }, [t]);
@@ -63,10 +65,10 @@ export default function DmPage() {
   async function send() {
     if (!text.trim() && !file) return;
     try {
-      const payload: any = { body: text.trim() };
+      const payload: SendMessageBody = { body: text.trim() };
       if (file) {
         if (file.size > 5 * 1024 * 1024) {
-          setNote('Attachment must be under 5 MB.');
+          setNote(t('ui.error.attachmentTooLarge'));
           return;
         }
         payload.attachmentName = file.name;
@@ -77,7 +79,7 @@ export default function DmPage() {
       clearFile();
       markTask('dm');
       await openDm();
-    } catch (err: any) {
+    } catch (err) {
       setNote(apiMessage(err, t, API.base()));
     }
   }
@@ -90,7 +92,7 @@ export default function DmPage() {
         return;
       }
       downloadBlob(await res.blob(), filename || 'attachment');
-    } catch (err: any) {
+    } catch (err) {
       setNote(apiMessage(err, t, API.base()));
     }
   }
@@ -99,39 +101,36 @@ export default function DmPage() {
     <section className="page active">
       <header className="dm-bar">
         <div className="ws-left">
-          <button className="ws-icon" type="button" onClick={() => navigate('/home')} aria-label={t('Back')}>←</button>
-          <strong>DM · Teacher</strong>
-        </div>
-        <div className="ws-right">
-          <span className="ws-meta">{muted ? t('Muted') : t('Online')}</span>
+          <button className="ws-icon" type="button" onClick={() => navigate('/home')} aria-label={t('ui.common.back')}>←</button>
+          <strong>{t('ui.common.teacher')}</strong>
         </div>
       </header>
       <div className="dm-body">
         <div className="dm-messages" ref={listRef}>
-          {dmMessages.length ? dmMessages.map((item: any) => (
+          {dmMessages.length ? dmMessages.map((item) => (
             <div className={`dm-msg ${item.from === 'student' ? 'me' : 'teacher'}`} key={item.id}>
               {item.body}
               {item.attachmentName ? (
-                <button type="button" className="msg-file" onClick={() => downloadAttachment(item.id, item.attachmentName)}>{item.attachmentName}</button>
+                <AttachmentCard name={item.attachmentName} onClick={() => downloadAttachment(item.id, item.attachmentName || '')} compact />
               ) : null}
               {item.createdAt ? <span className="dm-msg-time">{formatTime(item.createdAt)}</span> : null}
             </div>
-          )) : <div className="dm-empty">{t('No messages yet.')}</div>}
+          )) : <div className="dm-empty">{t('ui.common.noMessages')}</div>}
         </div>
         {file ? (
           <div className="compose-file">
-            <span>{file.name} · {formatFileSize(file.size)}</span>
-            <button type="button" onClick={clearFile} aria-label={t('Remove file')}><CloseIcon /></button>
+            <AttachmentCard name={file.name} size={file.size} mime={file.type} compact />
+            <button type="button" onClick={clearFile} aria-label={t('ui.common.removeFile')}><CloseIcon /></button>
           </div>
         ) : null}
-        <div className="dm-note">{muted ? `Muted until ${formatTime(dmMutedUntil)}` : note}</div>
+        <div className="dm-note">{muted ? t('ui.common.mutedUntil', formatTime(dmMutedUntil)) : note}</div>
         <div className="dm-compose">
           <input ref={fileRef} type="file" hidden onChange={(event) => setFile(event.target.files && event.target.files[0] || null)} />
-          <button className="dm-attach" type="button" onClick={() => fileRef.current?.click()} aria-label={t('Attach file')} title={t('Attach file')}>
+          <button className="dm-attach" type="button" onClick={() => fileRef.current?.click()} aria-label={t('ui.common.attachFile')} title={t('ui.common.attachFile')}>
             <AttachIcon />
           </button>
-          <Input disabled={muted} value={text} onChange={(event) => setText(event.target.value)} onPressEnter={send} placeholder={t('Message')} autoComplete="off" />
-          <button className="dm-send" type="button" disabled={muted} onClick={send} aria-label={t('Send')}>
+          <Input disabled={muted} value={text} onChange={(event) => setText(event.target.value)} onPressEnter={send} placeholder={t('ui.common.message')} autoComplete="off" />
+          <button className="dm-send" type="button" disabled={muted} onClick={send} aria-label={t('ui.common.send')}>
             <SendIcon />
           </button>
         </div>

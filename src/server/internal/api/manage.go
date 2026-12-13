@@ -70,6 +70,7 @@ func (s *Server) handleStudentPlacement(w http.ResponseWriter, r *http.Request, 
 		`UPDATE guide_assignment SET class_id = ? WHERE student_id = ?`,
 		`UPDATE quiz_assignment SET class_id = ? WHERE student_id = ?`,
 		`UPDATE message SET class_id = ? WHERE student_id = ?`,
+		`UPDATE homework_submission SET class_id = ? WHERE student_id = ? AND homework_id IS NULL`,
 	} {
 		if _, err := tx.ExecContext(r.Context(), statement, req.ClassID, id); err != nil {
 			slog.Error("move student records", "error", err)
@@ -160,6 +161,7 @@ func (s *Server) handleDeleteStudent(w http.ResponseWriter, r *http.Request, ses
 		`DELETE FROM registration_use WHERE student_id = ?`,
 		`DELETE FROM typing_result WHERE student_id = ?`,
 		`DELETE FROM quick_answer WHERE student_id = ?`,
+		`DELETE FROM homework_submission WHERE student_id = ?`,
 		`DELETE FROM session WHERE student_id = ?`,
 	}
 	for _, statement := range statements {
@@ -249,6 +251,8 @@ func (s *Server) handleDeleteClass(w http.ResponseWriter, r *http.Request, sess 
 			`UPDATE message SET class_id = ? WHERE class_id = ?`,
 			`UPDATE typing_session SET class_id = ? WHERE class_id = ?`,
 			`UPDATE quick_response SET class_id = ? WHERE class_id = ?`,
+			`UPDATE homework SET class_id = ? WHERE class_id = ?`,
+			`UPDATE homework_submission SET class_id = ? WHERE class_id = ?`,
 		} {
 			if _, err := tx.ExecContext(r.Context(), statement, moveTo, id); err != nil {
 				slog.Error("move class records", "error", err)
@@ -278,9 +282,11 @@ func (s *Server) handleDeleteClass(w http.ResponseWriter, r *http.Request, sess 
 			        (SELECT COUNT(*) FROM message WHERE class_id = ?) +
 			        (SELECT COUNT(*) FROM typing_session WHERE class_id = ?) +
 			        (SELECT COUNT(*) FROM quick_response WHERE class_id = ?) +
+			        (SELECT COUNT(*) FROM homework WHERE class_id = ?) +
+			        (SELECT COUNT(*) FROM homework_submission WHERE class_id = ?) +
 			        (SELECT COUNT(*) FROM access_code WHERE class_id = ?) +
 			        (SELECT COUNT(*) FROM session WHERE class_id = ?)`,
-			id, id, id, id, id, id, id, id).Scan(&references); err != nil {
+			id, id, id, id, id, id, id, id, id, id).Scan(&references); err != nil {
 			writeError(w, http.StatusInternalServerError, "internal_error", "Could not delete the class.")
 			return
 		}

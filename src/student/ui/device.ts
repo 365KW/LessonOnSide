@@ -1,21 +1,30 @@
+import type { DeviceInfo } from '../../shared/types';
 import { useStudentStore } from './store';
 
-async function loadDeviceInfo() {
+function isDeviceInfo(value: unknown): value is DeviceInfo {
+  if (!value || typeof value !== 'object') return false;
+  const device = value as Partial<DeviceInfo>;
+  return typeof device.hostname === 'string' && typeof device.fingerprint === 'string';
+}
+
+async function loadDeviceInfo(): Promise<DeviceInfo> {
   try {
-    const tauri = (window as any).__TAURI__;
+    const tauri = window.__TAURI__;
     if (tauri && tauri.core && tauri.core.invoke) {
       const info = await tauri.core.invoke('device_fingerprint');
-      if (info && info.hostname && info.fingerprint) return info;
+      if (isDeviceInfo(info)) {
+        return { id: info.id || '', hostname: info.hostname, fingerprint: info.fingerprint, previous: Array.isArray(info.previous) ? info.previous : [], changed: Boolean(info.changed) };
+      }
     }
   } catch (_) {}
   try {
-    const saved = JSON.parse(localStorage.getItem('los-device-v1') || 'null');
-    if (saved && saved.hostname && saved.fingerprint) return saved;
+    const saved: unknown = JSON.parse(localStorage.getItem('los-device-v1') || 'null');
+    if (isDeviceInfo(saved)) return saved;
   } catch (_) {}
-  const id = (crypto as any).randomUUID
-    ? (crypto as any).randomUUID()
+  const id = typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
     : String(Date.now()) + '-' + Math.random().toString(16).slice(2);
-  const fallback = {
+  const fallback: DeviceInfo = {
     id,
     hostname: 'browser-' + id.slice(0, 8),
     fingerprint: 'browser-' + id.replace(/-/g, '').slice(0, 48),
@@ -26,8 +35,10 @@ async function loadDeviceInfo() {
   return fallback;
 }
 
-export async function ensureDevice() {
-  const store = useStudentStore.getState();
-  if (!store.device) useStudentStore.setState({ device: await loadDeviceInfo() });
-  return useStudentStore.getState().device;
+export async function ensureDevice(): Promise<DeviceInfo> {
+  const current = useStudentStore.getState().device;
+  if (current) return current;
+  const device = await loadDeviceInfo();
+  useStudentStore.setState({ device });
+  return device;
 }

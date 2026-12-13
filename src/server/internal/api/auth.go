@@ -7,7 +7,6 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -190,17 +189,6 @@ func (s *Server) loginStudent(w http.ResponseWriter, r *http.Request, req loginR
 		writeError(w, status, code, message)
 		return
 	}
-	if machine.Seat != studentSeat {
-		writeError(w, http.StatusConflict, "wrong_machine",
-			"You are not at your assigned seat. Your seat is "+fmt.Sprintf("%02d", studentSeat)+".")
-		return
-	}
-	if req.Seat != 0 && req.Seat != studentSeat {
-		writeError(w, http.StatusConflict, "seat_mismatch",
-			"This seat does not belong to the student. Ask the teacher to check the seating plan.")
-		return
-	}
-
 	var occupiedBy string
 	err = s.db.QueryRowContext(r.Context(),
 		`SELECT st.name FROM session se
@@ -208,7 +196,7 @@ func (s *Server) loginStudent(w http.ResponseWriter, r *http.Request, req loginR
 		  WHERE se.role = 'student' AND se.class_id = ? AND se.seat_no = ?
 		    AND se.student_id <> ?
 		  LIMIT 1`,
-		state.Class.ID, studentSeat, studentID,
+		state.Class.ID, machine.Seat, studentID,
 	).Scan(&occupiedBy)
 	if err == nil {
 		writeError(w, http.StatusConflict, "seat_occupied",
@@ -237,7 +225,7 @@ func (s *Server) loginStudent(w http.ResponseWriter, r *http.Request, req loginR
 		Role:      "student",
 		StudentID: studentID,
 		ClassID:   state.Class.ID,
-		SeatNo:    int64(studentSeat),
+		SeatNo:    int64(machine.Seat),
 		Machine:   machine.Label,
 	}, loginTime); err != nil {
 		slog.Error("create student session", "error", err)
@@ -250,14 +238,14 @@ func (s *Server) loginStudent(w http.ResponseWriter, r *http.Request, req loginR
 		"classId":     state.Class.ID,
 		"studentId":   studentID,
 		"studentName": studentName,
-		"seat":        studentSeat,
+		"seat":        machine.Seat,
 		"machine":     machine.Label,
 		"loginTime":   loginTime,
 		"occupiedBy":  studentName,
 	})
 
 	snapshot, err := s.snapshotFor(r.Context(), session{
-		Role: "student", StudentID: studentID, ClassID: state.Class.ID, SeatNo: int64(studentSeat), Machine: machine.Label,
+		Role: "student", StudentID: studentID, ClassID: state.Class.ID, SeatNo: int64(machine.Seat), Machine: machine.Label,
 	})
 	if err != nil {
 		slog.Error("student snapshot", "error", err)
@@ -300,9 +288,6 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request, sess sessi
 }
 
 func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request, sess session) {
-	if !requireTeacher(w, sess) {
-		return
-	}
 	var req struct {
 		CurrentPassword string `json:"currentPassword"`
 		NewPassword     string `json:"newPassword"`
@@ -314,10 +299,33 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request, se
 		writeError(w, http.StatusBadRequest, "weak_new_password", "New password must be 8 to 200 characters.")
 		return
 	}
+	var (
+		accountID int64
+		lookup    string
+		update    string
+		revoke    string
+		args      []any
+	)
+	switch sess.Role {
+	case "teacher":
+		accountID = sess.TeacherID
+		lookup = `SELECT password_hash FROM teacher WHERE id = ?`
+		update = `UPDATE teacher SET password_hash = ? WHERE id = ?`
+		revoke = `DELETE FROM session WHERE role = 'teacher' AND token_hash <> ?`
+		args = []any{sess.TokenHash}
+	case "student":
+		accountID = sess.StudentID
+		lookup = `SELECT password_hash FROM student WHERE id = ?`
+		update = `UPDATE student SET password_hash = ? WHERE id = ?`
+		revoke = `DELETE FROM session WHERE role = 'student' AND student_id = ? AND token_hash <> ?`
+		args = []any{accountID, sess.TokenHash}
+	default:
+		writeError(w, http.StatusForbidden, "forbidden", "Account required.")
+		return
+	}
 	var hash string
-	if err := s.db.QueryRowContext(r.Context(),
-		`SELECT password_hash FROM teacher WHERE id = ?`, sess.TeacherID).Scan(&hash); err != nil {
-		writeError(w, http.StatusUnauthorized, "unauthorized", "Teacher account not found.")
+	if err := s.db.QueryRowContext(r.Context(), lookup, accountID).Scan(&hash); err != nil {
+		writeError(w, http.StatusUnauthorized, "unauthorized", "Account not found.")
 		return
 	}
 	if !verifyPassword(req.CurrentPassword, hash) {
@@ -335,13 +343,11 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request, se
 		return
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(r.Context(),
-		`UPDATE teacher SET password_hash = ? WHERE id = ?`, newHash, sess.TeacherID); err != nil {
+	if _, err := tx.ExecContext(r.Context(), update, newHash, accountID); err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", "Could not change the password.")
 		return
 	}
-	if _, err := tx.ExecContext(r.Context(),
-		`DELETE FROM session WHERE role = 'teacher' AND token_hash <> ?`, sess.TokenHash); err != nil {
+	if _, err := tx.ExecContext(r.Context(), revoke, args...); err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", "Could not change the password.")
 		return
 	}

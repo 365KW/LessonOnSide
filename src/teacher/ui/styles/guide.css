@@ -1,0 +1,48 @@
+  /* guide */
+
+  .gblock.selected{outline:2px dashed var(--line);outline-offset:3px}
+
+  .hint{font-size:12px;color:var(--muted);margin:0}
+  /* guide manager */
+  .doc-toolbar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:14px}
+
+  .doc-note{margin:0 0 14px;font-size:12px;color:var(--muted)}
+  .doc-list{border:2px solid var(--line);border-radius:10px;overflow:hidden}
+  .doc-list .ant-empty{margin:36px 0}
+  .doc-row{display:grid;grid-template-columns:34px minmax(0,1fr) 82px 104px auto;gap:14px;align-items:center;padding:14px 16px;background:#fff;border-bottom:1px solid #e5e5e5}
+  .doc-row:last-child{border-bottom:0}
+  .doc-head{display:grid;grid-template-columns:34px minmax(0,1fr) 82px 104px auto;gap:14px;padding:10px 16px;background:var(--soft);border-bottom:1px solid #ddd;font-size:10px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
+  .doc-head span:last-child{text-align:right}
+  .doc-row:hover{background:#fafafa}
+  .doc-icon{width:32px;height:36px;border:1.5px solid var(--line);border-radius:3px;display:grid;place-items:center;font-size:8px;font-weight:700;letter-spacing:.02em;flex:none}
+  .doc-main{min-width:0}
+  .doc-main strong{display:block;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .doc-main span{display:block;margin-top:2px;font-size:12px;color:var(--muted)}
+  .doc-row .badge{justify-self:start}
+  .doc-row>.ant-tag{justify-self:start;align-self:center;margin:0}
+  .doc-updated{font-size:12px;color:var(--muted);white-space:nowrap}
+  .doc-actions{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+  .doc-actions button{padding:6px 11px;font-size:12px;border-radius:4px;white-space:nowrap;border-width:1px}
+  .doc-actions button.danger{border-color:#d8b4b4;color:#a33}
+  .doc-actions button.danger:hover{background:#a33;border-color:#a33;color:#fff}
+
+  .guide-editor-bar{flex:none;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 22px;border-bottom:1px solid #ddd;flex-wrap:wrap}
+  .editor-scroll{flex:1;min-height:0;overflow:auto;padding:26px 30px 34px;background:#fafafa}
+  .editor-paper{max-width:760px;margin:0 auto;min-height:440px;border:2px solid var(--line);border-radius:8px;background:#fff;padding:clamp(18px,3.2vw,36px) clamp(16px,3.4vw,40px)}
+  .editor-paper h2{font-size:18px;margin:0 0 18px;letter-spacing:-.01em}
+
+  .guide-editor-meta{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .guide-editor-meta button{padding:6px 11px;font-size:12px;border-radius:5px}
+.hint.full{grid-column:1/-1}
+.hint.padded{padding:12px 14px}
+
+.block-list{display:grid;gap:12px;margin-bottom:14px}
+.block-card{border:1.5px solid var(--line);border-radius:8px;padding:12px;background:#fff;display:grid;gap:8px}
+.block-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.block-head strong{width:22px;height:22px;border:1.5px solid var(--line);border-radius:50%;display:inline-grid;place-items:center;font-size:11px;flex:none}
+.block-actions{margin-left:auto;display:flex;gap:4px}
+.block-fields{display:grid;gap:8px}
+.option-row{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+.option-row .ant-radio-wrapper{flex:none;font-size:11px;white-space:nowrap}
+.option-row .ant-input{flex:1;min-width:0}
+.field-error{font-size:11px;color:#a40000}

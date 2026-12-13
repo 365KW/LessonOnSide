@@ -58,6 +58,16 @@ export function BoltIcon(props: IconProps) {
   );
 }
 
+export function HomeworkIcon(props: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" {...props}>
+      <path d="M4 6h16v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z" />
+      <path d="M4 6 7 3h10l3 3" />
+      <path d="m8 13 2.5 2.5L16 10" />
+    </svg>
+  );
+}
+
 export function ChatIcon(props: IconProps) {
   return (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" {...props}>

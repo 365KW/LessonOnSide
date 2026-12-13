@@ -1,0 +1,33 @@
+  /* ---------- settings window ---------- */
+
+  .settings-body{max-width:none;padding:0}
+  .settings-group{border:2px solid var(--line);border-radius:10px;margin-bottom:18px;overflow:hidden}
+  .settings-row{
+    display:grid;grid-template-columns:minmax(0,1fr) max-content;
+    align-items:center;gap:24px;
+    padding:14px 16px;border-bottom:1px solid #ddd;
+    min-width:0;
+  }
+  .settings-row:last-child{border-bottom:0}
+  .settings-row strong{display:block;font-size:14px}
+  .settings-row p{margin:3px 0 0;color:var(--muted);font-size:13px;line-height:1.5}
+  .settings-row.locked{background:var(--soft)}
+  .switch{display:flex;align-items:center;gap:7px;font-size:13px;flex:none;cursor:pointer}
+  .switch input{width:15px;height:15px;accent-color:#111;margin:0}
+  .switch input:disabled{cursor:not-allowed}
+  .switch:has(input:disabled){color:var(--muted);cursor:not-allowed}
+  .settings-control{display:flex;align-items:center;justify-content:flex-end;gap:8px;min-width:0;flex-wrap:wrap;justify-self:end}
+  .settings-control button{padding:7px 13px;font-size:13px;border-radius:5px;white-space:nowrap}
+  .settings-control button:disabled{color:#aaa;border-color:#ccc;background:#fff;cursor:not-allowed}
+  .settings-control .ant-input,.settings-control .ant-input-affix-wrapper{width:190px;max-width:100%}
+  .settings-row>.ant-input,.settings-row>.ant-input-affix-wrapper{width:240px;max-width:100%;justify-self:end}
+  .settings-row>.ant-select{width:240px;max-width:100%;justify-self:end}
+  .settings-value{font-size:13px;color:var(--muted);white-space:nowrap;justify-self:end;text-align:right}
+
+  .settings-note{min-height:18px;font-size:13px;color:var(--muted)}
+  .settings-note.ok{color:#2e7d32}
+  .settings-note.error{color:#c62828}
+  .settings-note:empty{display:none}
+  .settings-group:last-child{margin-bottom:0}
+  .settings-actions{display:flex;align-items:center;gap:12px}
+  .settings-actions button{padding:8px 18px;border-radius:5px;font-size:13px}

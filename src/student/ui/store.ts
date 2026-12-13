@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
+import type { ChatMessage, DeviceInfo, EventItem, QuizAssignmentSummary } from '../../shared/types';
 
 export type StudentUser = { id: number; name: string; cls: string; seat: string; machine: string; loginTime: string };
 export type QuickResponse = { id: number; question: string; options: string[]; selected: number | null; deadline: number; result: string; correctIndex: number };
@@ -14,15 +15,15 @@ type StudentStore = {
   lessonActive: boolean;
   lessonTopic: string;
   tasks: { guide: boolean; testing: boolean; typing: boolean; dm: boolean };
-  events: any[];
+  events: EventItem[];
   quickResponseSeen: number[];
   quickResponse: QuickResponse;
-  dmMessages: any[];
+  dmMessages: ChatMessage[];
   dmMutedUntil: string;
   dmUnread: number;
   teacherIp: string;
-  device: any;
-  quizAssignments: any[];
+  device: DeviceInfo | null;
+  quizAssignments: QuizAssignmentSummary[];
   setLoggedIn: (value: boolean) => void;
   patchUser: (patch: Partial<StudentUser>) => void;
   markTask: (key: 'guide' | 'testing' | 'typing' | 'dm') => void;
@@ -34,6 +35,19 @@ type StudentStore = {
 };
 
 const DEFAULT_USER: StudentUser = { id: 0, name: '', cls: '', seat: '', machine: '', loginTime: '' };
+
+type PersistedStudentState = {
+  avatar?: string;
+  user?: Partial<StudentUser>;
+  tasks?: Partial<StudentStore['tasks']>;
+  events?: EventItem[];
+  quickResponseSeen?: number[];
+  teacherIp?: string;
+};
+
+function readPersisted(value: unknown): PersistedStudentState {
+  return value && typeof value === 'object' ? value as PersistedStudentState : {};
+}
 
 export const useStudentStore = create<StudentStore>()(
   persist(
@@ -91,8 +105,8 @@ export const useStudentStore = create<StudentStore>()(
         quickResponseSeen: state.quickResponseSeen,
         teacherIp: state.teacherIp
       }),
-      merge: (persisted: any, current) => {
-        const saved = persisted || {};
+      merge: (persisted, current) => {
+        const saved = readPersisted(persisted);
         return {
           ...current,
           avatar: saved.avatar ?? current.avatar,
