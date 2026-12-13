@@ -125,11 +125,6 @@ export const API = {
     form.append('file', file);
     return request<HomeworkSubmissionInfo>(`/api/homework/${id}/submit`, { method: 'POST', body: form, timeout: 60000 });
   },
-  submitFreeHomework(file: File) {
-    const form = new FormData();
-    form.append('file', file);
-    return request<HomeworkSubmissionInfo>('/api/homework/submit', { method: 'POST', body: form, timeout: 60000 });
-  },
   downloadSubmission(id: number) { return client.download(`/api/homework/submissions/${id}/file`); },
   messages() { return request<MessageListResponse>('/api/messages'); },
   sendMessage(body: SendMessageBody) { return request<ChatMessage>('/api/messages', { method: 'POST', body }); },

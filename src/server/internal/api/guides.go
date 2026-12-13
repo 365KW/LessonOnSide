@@ -157,6 +157,11 @@ func (s *Server) handleGuides(w http.ResponseWriter, r *http.Request, sess sessi
 		}
 		list = append(list, item)
 	}
+	if err := rows.Err(); err != nil {
+		slog.Error("iterate guides", "error", err)
+		writeError(w, http.StatusInternalServerError, "internal_error", "Could not load guides.")
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"guides": list})
 }
 
@@ -565,6 +570,11 @@ func (s *Server) listStudentGuides(w http.ResponseWriter, r *http.Request, sess 
 		}
 		item.Completed = done == 1
 		list = append(list, item)
+	}
+	if err := rows.Err(); err != nil {
+		slog.Error("iterate guides", "error", err)
+		writeError(w, http.StatusInternalServerError, "internal_error", "Could not load guides.")
+		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"guides": list})
 }

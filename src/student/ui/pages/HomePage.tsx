@@ -1,7 +1,9 @@
+import { useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { formatTime } from '../../../shared/format';
 import { instructionHtml } from '../../../shared/instruction';
 import { useI18n } from '../../../shared/i18n';
+import QuickResponseMessage from '../components/QuickResponseMessage';
 import { useStudentStore } from '../store';
 
 const EVENT_LABELS: Record<string, string> = {
@@ -24,6 +26,20 @@ export default function HomePage() {
   const events = useStudentStore((s) => s.events);
   const topic = useStudentStore((s) => s.lessonTopic);
   const tasks = useStudentStore((s) => s.tasks);
+  const quickResponse = useStudentStore((s) => s.quickResponse);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const stickyRef = useRef(true);
+
+  useEffect(() => {
+    const element = scrollRef.current;
+    if (element && stickyRef.current) element.scrollTop = element.scrollHeight;
+  }, [events.length, quickResponse.id, quickResponse.selected, quickResponse.result]);
+
+  function onScroll() {
+    const element = scrollRef.current;
+    if (!element) return;
+    stickyRef.current = element.scrollHeight - element.scrollTop - element.clientHeight < 24;
+  }
 
   const rows = [
     { key: 'guide', no: '01', title: t('ui.common.guide'), desc: t('ui.teacher.guides.description'), done: tasks.guide, action: t('ui.student.home.openGuide'), to: '/guide' },
@@ -43,7 +59,6 @@ export default function HomePage() {
             <div>
               <div className="home-card-head">
                 <h2>{row.title}</h2>
-                {row.done ? <span className="card-tag done">{t('ui.common.completed')}</span> : null}
               </div>
               <p>{row.desc}</p>
             </div>
@@ -75,8 +90,8 @@ export default function HomePage() {
 
         <section className="panel system-messages-panel">
           <div className="panel-head"><h2>{t('ui.student.home.systemMessages')}</h2><span>{events.length}</span></div>
-          <div className="message-scroll">
-            {events.length ? events.slice().reverse().map((event) => {
+          <div className="message-scroll" ref={scrollRef} onScroll={onScroll}>
+            {events.map((event) => {
               const textKey = EVENT_TEXT[event.text];
               return (
                 <div className={`message-box system-message ${event.kind || ''}`} key={event.id}>
@@ -85,7 +100,9 @@ export default function HomePage() {
                   {event.at ? <time>{formatTime(event.at)}</time> : null}
                 </div>
               );
-            }) : <p className="hint">{t('ui.common.noMessages')}</p>}
+            })}
+            {quickResponse.id ? <QuickResponseMessage quickResponse={quickResponse} /> : null}
+            {!events.length && !quickResponse.id ? <p className="hint">{t('ui.common.noMessages')}</p> : null}
           </div>
         </section>
       </div>

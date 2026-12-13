@@ -327,13 +327,16 @@ func (s *Server) handleExport(w http.ResponseWriter, r *http.Request, sess sessi
 		Guides      []map[string]any `json:"guides"`
 		Quizzes     []map[string]any `json:"quizzes"`
 	}
-	dump := func(query string) []map[string]any {
+	dump := func(query string) ([]map[string]any, error) {
 		rows, err := s.db.QueryContext(r.Context(), query)
 		if err != nil {
-			return nil
+			return nil, err
 		}
 		defer rows.Close()
-		columns, _ := rows.Columns()
+		columns, err := rows.Columns()
+		if err != nil {
+			return nil, err
+		}
 		out := make([]map[string]any, 0, 16)
 		for rows.Next() {
 			values := make([]any, len(columns))
@@ -342,7 +345,7 @@ func (s *Server) handleExport(w http.ResponseWriter, r *http.Request, sess sessi
 				pointers[i] = &values[i]
 			}
 			if err := rows.Scan(pointers...); err != nil {
-				return out
+				return nil, err
 			}
 			item := make(map[string]any, len(columns))
 			for i, column := range columns {
@@ -355,13 +358,40 @@ func (s *Server) handleExport(w http.ResponseWriter, r *http.Request, sess sessi
 			}
 			out = append(out, item)
 		}
-		return out
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+		return out, nil
+	}
+	classes, err := dump(`SELECT id, grade, name, room FROM class ORDER BY id`)
+	if err != nil {
+		slog.Error("export classes", "error", err)
+		writeError(w, http.StatusInternalServerError, "internal_error", "Could not export data.")
+		return
+	}
+	students, err := dump(`SELECT id, class_id, seat_no, student_no, name, points, status FROM student ORDER BY class_id, seat_no`)
+	if err != nil {
+		slog.Error("export students", "error", err)
+		writeError(w, http.StatusInternalServerError, "internal_error", "Could not export data.")
+		return
+	}
+	guides, err := dump(`SELECT id, title, status, version FROM guide ORDER BY id`)
+	if err != nil {
+		slog.Error("export guides", "error", err)
+		writeError(w, http.StatusInternalServerError, "internal_error", "Could not export data.")
+		return
+	}
+	quizzes, err := dump(`SELECT id, title, status, version FROM quiz ORDER BY id`)
+	if err != nil {
+		slog.Error("export quizzes", "error", err)
+		writeError(w, http.StatusInternalServerError, "internal_error", "Could not export data.")
+		return
 	}
 	writeJSON(w, http.StatusOK, exportData{
 		GeneratedAt: now(),
-		Classes:     dump(`SELECT id, grade, name, room FROM class ORDER BY id`),
-		Students:    dump(`SELECT id, class_id, seat_no, student_no, name, points, status FROM student ORDER BY class_id, seat_no`),
-		Guides:      dump(`SELECT id, title, status, version FROM guide ORDER BY id`),
-		Quizzes:     dump(`SELECT id, title, status, version FROM quiz ORDER BY id`),
+		Classes:     classes,
+		Students:    students,
+		Guides:      guides,
+		Quizzes:     quizzes,
 	})
 }

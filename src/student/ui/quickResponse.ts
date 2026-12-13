@@ -18,27 +18,44 @@ export async function loadQuickResponse() {
     }
     if (previous.id && Number(response.id) < Number(previous.id)) return;
     const same = Number(previous.id) === Number(response.id);
-    const participated = same || response.selected != null;
     const seen = current.quickResponseSeen || [];
-    if (response.status === 'ended' && (!participated || seen.includes(response.id))) {
-      current.setQuickResponse(EMPTY_QUICK_RESPONSE);
+    const options = response.options || [];
+    if (response.status === 'ended') {
+      if (seen.includes(response.id)) {
+        current.setQuickResponse(EMPTY_QUICK_RESPONSE);
+        return;
+      }
+      const endedAt = Date.parse(response.endsAt || '');
+      if (!Number.isFinite(endedAt) || Date.now() - endedAt > 30 * 60 * 1000) {
+        current.setQuickResponse(EMPTY_QUICK_RESPONSE);
+        return;
+      }
+      const lang = readLang();
+      const label = response.result === 'correct'
+        ? translate(lang, 'ui.common.correct')
+        : response.result === 'wrong'
+          ? translate(lang, 'ui.common.wrong')
+          : translate(lang, 'ui.common.noAnswer');
+      const selectedText = response.selected != null ? options[response.selected] || '' : '';
+      const correctText = response.correctIndex != null ? options[response.correctIndex] || '' : '';
+      const answer = selectedText
+        ? `${response.question} · ${translate(lang, 'ui.student.home.yourAnswer')}: ${selectedText} · ${label}`
+        : `${response.question} · ${label}`;
+      current.pushEvent('quickResponse', answer);
+      if (correctText) current.pushEvent('quickResponse', `${translate(lang, 'ui.student.home.correctAnswer')}: ${correctText}`);
+      useStudentStore.setState({ quickResponseSeen: seen.concat(response.id).slice(-50) });
+      useStudentStore.getState().setQuickResponse(EMPTY_QUICK_RESPONSE);
       return;
     }
     current.setQuickResponse({
       id: response.id,
       question: response.question,
-      options: response.options || [],
+      options,
       selected: response.selected != null ? response.selected : (same ? previous.selected : null),
       deadline: Date.parse(response.endsAt) || 0,
       result: response.result || '',
       correctIndex: response.correctIndex != null ? response.correctIndex : -1
     });
-    if (response.result && !seen.includes(response.id) && participated) {
-      useStudentStore.setState({ quickResponseSeen: seen.concat(response.id).slice(-50) });
-      const lang = readLang();
-      const label = response.result === 'correct' ? translate(lang, 'ui.common.correct') : response.result === 'wrong' ? translate(lang, 'ui.common.wrong') : translate(lang, 'ui.common.noAnswer');
-      current.pushEvent('quickResponse', `${response.question} · ${label}`);
-    }
   } catch (_) {}
 }
 

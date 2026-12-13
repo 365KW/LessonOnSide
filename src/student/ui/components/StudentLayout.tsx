@@ -7,7 +7,6 @@ import { API, setSessionBase } from '../api';
 import { loadQuickResponse } from '../quickResponse';
 import { useLosRefresh, useStudentEvents } from '../events';
 import { useStudentStore } from '../store';
-import QuickResponseCard from './QuickResponseCard';
 import SettingsModal from './SettingsModal';
 
 const WORKSPACE = ['/guide', '/testing', '/typing', '/dm'];
@@ -95,7 +94,6 @@ export default function StudentLayout() {
         </div>
       )}
 
-      <QuickResponseCard />
       <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
     </div>
   );

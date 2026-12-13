@@ -284,7 +284,7 @@ export default function TypingPage() {
               : `${active.title} · ${t(TYPING_MODES[active.mode] || active.mode)} · ${t(active.allowed ? 'ui.teacher.typing.allowed' : 'ui.teacher.typing.lockedSession')}`}</p>
         </div>
         <div className="settings-control">
-          <Button type="primary" disabled={live} onClick={start}>{t('ui.teacher.typing.startTyping')}</Button>
+          <Button type="primary" onClick={start}>{t('ui.teacher.typing.startTyping')}</Button>
           <Button disabled={!live} onClick={toggleLock}>{t(active && !active.allowed ? 'ui.teacher.typing.allow' : 'ui.teacher.typing.lock')}</Button>
           <Button disabled={!live} onClick={stop}>{t('ui.teacher.typing.stop')}</Button>
         </div>
@@ -317,7 +317,6 @@ export default function TypingPage() {
         <div className="page-bar-left">
           <h1>{t('ui.common.typing')}</h1>
           <Tag {...(live ? { color: 'green' } : {})}>{t(live ? 'ui.common.live' : 'ui.common.ready')}</Tag>
-          <span className="muted">{active ? `${active.title} · ${t('ui.common.minutes', active.durationMinutes)}` : ''}</span>
         </div>
       </header>
       <div className="page-scroll typing-scroll">

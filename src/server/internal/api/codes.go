@@ -129,8 +129,8 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "missing_fields", "Code, name and password are required.")
 		return
 	}
-	if length := len([]rune(req.Password)); length < 4 || length > 200 {
-		writeError(w, http.StatusBadRequest, "weak_password", "Password must be 4 to 200 characters.")
+	if length := len([]rune(req.Password)); length < 8 || length > 200 {
+		writeError(w, http.StatusBadRequest, "weak_password", "Password must be 8 to 200 characters.")
 		return
 	}
 	if len([]rune(name)) > 80 {

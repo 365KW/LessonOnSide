@@ -633,8 +633,9 @@ func (s *Server) handleTypingResult(w http.ResponseWriter, r *http.Request, sess
 			return
 		}
 	}
-	target := []rune(article.Body)
-	typed := []rune(req.Text)
+	normalized := strings.NewReplacer("\r\n", " ", "\n", " ").Replace(article.Body)
+	target := []rune(normalized)
+	typed := []rune(strings.NewReplacer("\r\n", " ", "\n", " ").Replace(req.Text))
 	if len(typed) > len(target) {
 		writeError(w, http.StatusBadRequest, "invalid_result", "Typing result is invalid.")
 		return

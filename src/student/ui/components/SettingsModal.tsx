@@ -84,10 +84,7 @@ export default function SettingsModal({ open, onClose }: { open: boolean; onClos
               <Select value={lang} onChange={(value) => setLang(value)} options={[{ value: 'zh-CN', label: '中文' }, { value: 'en', label: 'English' }]} />
             </div>
             <div className="settings-row">
-              <div>
-                <strong>{t('ui.connection.teacherAddress')}</strong>
-                <p>{t('ui.connection.teacherAddressHint')}</p>
-              </div>
+              <strong>{t('ui.connection.teacherAddress')}</strong>
               <div className="settings-control">
                 <Input
                   value={address}

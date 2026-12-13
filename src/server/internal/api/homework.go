@@ -143,38 +143,8 @@ func (s *Server) handleHomeworkList(w http.ResponseWriter, r *http.Request, sess
 		return
 	}
 
-	freeRows, err := s.db.QueryContext(r.Context(),
-		`SELECT hs.id, hs.student_id, st.name, st.seat_no, hs.filename, hs.size, hs.mime, hs.submitted_at
-		   FROM homework_submission hs JOIN student st ON st.id = hs.student_id
-		  WHERE hs.homework_id IS NULL AND hs.class_id = ?
-		  ORDER BY st.seat_no`, classID,
-	)
-	if err != nil {
-		slog.Error("list free homework submissions", "error", err)
-		writeError(w, http.StatusInternalServerError, "internal_error", "Could not load the homework.")
-		return
-	}
-	defer freeRows.Close()
-	free := make([]homeworkSubmissionInfo, 0, 16)
-	for freeRows.Next() {
-		var item homeworkSubmissionInfo
-		if err := freeRows.Scan(&item.ID, &item.StudentID, &item.StudentName, &item.Seat,
-			&item.Filename, &item.Size, &item.Mime, &item.SubmittedAt); err != nil {
-			slog.Error("scan free homework submission", "error", err)
-			writeError(w, http.StatusInternalServerError, "internal_error", "Could not load the homework.")
-			return
-		}
-		free = append(free, item)
-	}
-	if err := freeRows.Err(); err != nil {
-		slog.Error("iterate free homework submissions", "error", err)
-		writeError(w, http.StatusInternalServerError, "internal_error", "Could not load the homework.")
-		return
-	}
-
 	writeJSON(w, http.StatusOK, map[string]any{
 		"homework":         list,
-		"freeSubmissions":  free,
 		"defaultMaxSizeMb": s.homeworkMaxMB(r.Context()),
 	})
 }
@@ -236,34 +206,8 @@ func (s *Server) listStudentHomework(w http.ResponseWriter, r *http.Request, ses
 		return
 	}
 
-	var free *homeworkSubmissionInfo
-	var (
-		freeID    int64
-		filename  string
-		size      int64
-		mimeType  string
-		submitted string
-	)
-	err = s.db.QueryRowContext(r.Context(),
-		`SELECT id, filename, size, mime, submitted_at
-		   FROM homework_submission
-		  WHERE homework_id IS NULL AND class_id = ? AND student_id = ?`,
-		classID, sess.StudentID,
-	).Scan(&freeID, &filename, &size, &mimeType, &submitted)
-	if err == nil {
-		free = &homeworkSubmissionInfo{
-			ID: freeID, StudentID: sess.StudentID, Filename: filename,
-			Size: size, Mime: mimeType, SubmittedAt: submitted,
-		}
-	} else if !errors.Is(err, sql.ErrNoRows) {
-		slog.Error("load free homework submission", "error", err)
-		writeError(w, http.StatusInternalServerError, "internal_error", "Could not load the homework.")
-		return
-	}
-
 	writeJSON(w, http.StatusOK, map[string]any{
 		"homework":         list,
-		"freeSubmission":   free,
 		"defaultMaxSizeMb": s.homeworkMaxMB(r.Context()),
 	})
 }
@@ -517,46 +461,29 @@ func (s *Server) handleHomeworkSubmit(w http.ResponseWriter, r *http.Request, se
 		return
 	}
 
-	var (
-		homeworkID *int64
-		classID    int64
-		maxMB      int
-		title      string
-	)
-	if raw := r.PathValue("id"); raw != "" {
-		id, err := strconv.ParseInt(raw, 10, 64)
-		if err != nil || id <= 0 {
-			writeError(w, http.StatusBadRequest, "invalid_homework", "Homework id is invalid.")
-			return
-		}
-		item, err := s.loadHomework(r.Context(), id)
-		if errors.Is(err, sql.ErrNoRows) {
-			writeError(w, http.StatusNotFound, "homework_not_found", "Homework not found.")
-			return
-		}
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, "internal_error", "Could not load the homework.")
-			return
-		}
-		if item.ClassID != s.sessionClassID(r.Context(), sess) {
-			writeError(w, http.StatusNotFound, "homework_not_found", "Homework not found.")
-			return
-		}
-		if item.Status != "open" {
-			writeError(w, http.StatusConflict, "homework_closed", "This homework is closed.")
-			return
-		}
-		homeworkID = &id
-		classID = item.ClassID
-		title = item.Title
-	} else {
-		classID = s.sessionClassID(r.Context(), sess)
-		if classID == 0 {
-			writeError(w, http.StatusNotFound, "class_not_found", "Class not found.")
-			return
-		}
+	id, ok := pathID(r, "id")
+	if !ok {
+		writeError(w, http.StatusBadRequest, "invalid_homework", "Homework id is invalid.")
+		return
 	}
-	maxMB = s.homeworkMaxMB(r.Context())
+	item, err := s.loadHomework(r.Context(), id)
+	if errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "homework_not_found", "Homework not found.")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "Could not load the homework.")
+		return
+	}
+	if item.ClassID != s.sessionClassID(r.Context(), sess) {
+		writeError(w, http.StatusNotFound, "homework_not_found", "Homework not found.")
+		return
+	}
+	if item.Status != "open" {
+		writeError(w, http.StatusConflict, "homework_closed", "This homework is closed.")
+		return
+	}
+	maxMB := s.homeworkMaxMB(r.Context())
 
 	limit := int64(maxMB) << 20
 	r.Body = http.MaxBytesReader(w, r.Body, limit+(1<<20))
@@ -593,7 +520,7 @@ func (s *Server) handleHomeworkSubmit(w http.ResponseWriter, r *http.Request, se
 		return
 	}
 
-	submissionID, oldStored, err := s.saveHomeworkSubmission(r.Context(), homeworkID, classID, sess.StudentID,
+	submissionID, oldStored, err := s.saveHomeworkSubmission(r.Context(), id, item.ClassID, sess.StudentID,
 		filename, stored, size, mimeType)
 	if err != nil {
 		if path, ok := s.homeworkFilePath(stored); ok {
@@ -609,24 +536,18 @@ func (s *Server) handleHomeworkSubmit(w http.ResponseWriter, r *http.Request, se
 		}
 	}
 
-	payload := map[string]any{
-		"homeworkId": 0, "classId": classID, "studentId": sess.StudentID, "action": "submitted",
-	}
-	if homeworkID != nil {
-		payload["homeworkId"] = *homeworkID
-	}
-	if title != "" {
-		payload["title"] = title
-	}
-	s.publish(r.Context(), "homework.updated", payload)
+	s.publish(r.Context(), "homework.updated", map[string]any{
+		"homeworkId": id, "classId": item.ClassID, "studentId": sess.StudentID,
+		"title": item.Title, "action": "submitted",
+	})
 
 	writeJSON(w, http.StatusOK, homeworkSubmissionInfo{
-		ID: submissionID, HomeworkID: homeworkID, StudentID: sess.StudentID,
+		ID: submissionID, HomeworkID: &id, StudentID: sess.StudentID,
 		Filename: filename, Size: size, Mime: mimeType, SubmittedAt: now(),
 	})
 }
 
-func (s *Server) saveHomeworkSubmission(ctx context.Context, homeworkID *int64, classID, studentID int64,
+func (s *Server) saveHomeworkSubmission(ctx context.Context, homeworkID, classID, studentID int64,
 	filename, stored string, size int64, mimeType string) (int64, string, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -638,18 +559,10 @@ func (s *Server) saveHomeworkSubmission(ctx context.Context, homeworkID *int64, 
 		existingID     int64
 		existingStored string
 	)
-	if homeworkID != nil {
-		err = tx.QueryRowContext(ctx,
-			`SELECT id, stored_name FROM homework_submission WHERE homework_id = ? AND student_id = ?`,
-			*homeworkID, studentID,
-		).Scan(&existingID, &existingStored)
-	} else {
-		err = tx.QueryRowContext(ctx,
-			`SELECT id, stored_name FROM homework_submission
-			  WHERE homework_id IS NULL AND class_id = ? AND student_id = ?`,
-			classID, studentID,
-		).Scan(&existingID, &existingStored)
-	}
+	err = tx.QueryRowContext(ctx,
+		`SELECT id, stored_name FROM homework_submission WHERE homework_id = ? AND student_id = ?`,
+		homeworkID, studentID,
+	).Scan(&existingID, &existingStored)
 	stamp := now()
 	if err == nil {
 		if _, err := tx.ExecContext(ctx,
@@ -661,14 +574,10 @@ func (s *Server) saveHomeworkSubmission(ctx context.Context, homeworkID *int64, 
 			return 0, "", err
 		}
 	} else if errors.Is(err, sql.ErrNoRows) {
-		var homeworkValue any
-		if homeworkID != nil {
-			homeworkValue = *homeworkID
-		}
 		result, err := tx.ExecContext(ctx,
 			`INSERT INTO homework_submission(homework_id, class_id, student_id, filename, stored_name, size, mime, submitted_at)
 			 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-			homeworkValue, classID, studentID, filename, stored, size, mimeType, stamp,
+			homeworkID, classID, studentID, filename, stored, size, mimeType, stamp,
 		)
 		if err != nil {
 			return 0, "", err

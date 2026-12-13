@@ -1,6 +1,6 @@
 import { Button, Input } from 'antd';
 import { pinyin } from 'pinyin-pro';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { apiMessage } from '../../../shared/errors';
 import { useI18n } from '../../../shared/i18n';
@@ -18,15 +18,56 @@ function formatClock(ms: number) {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
+function normalizeTyping(text: string) {
+  return text.replace(/\r\n/g, ' ').replace(/\n/g, ' ');
+}
+
+function splitLines(text: string, size: number) {
+  if (!text) return { lines: [''], breaks: [false] };
+  const lines: string[] = [];
+  const breaks: boolean[] = [];
+  let start = 0;
+  while (start < text.length) {
+    let end = Math.min(text.length, start + size);
+    if (end < text.length) {
+      const space = text.lastIndexOf(' ', end - 1);
+      if (space > start) {
+        lines.push(text.slice(start, space));
+        breaks.push(true);
+        start = space + 1;
+        continue;
+      }
+    }
+    lines.push(text.slice(start, end));
+    breaks.push(false);
+    start = end;
+  }
+  return { lines, breaks };
+}
+
+function joinLines(values: string[], lines: string[], breaks: boolean[]) {
+  let out = '';
+  for (let index = 0; index < lines.length; index++) {
+    const value = values[index] ?? '';
+    out += value;
+    if (breaks[index] && value === lines[index]) out += ' ';
+  }
+  return out;
+}
+
 export default function TypingPage() {
   const { t } = useI18n();
   const navigate = useNavigate();
   const markTask = useStudentStore((s) => s.markTask);
+  const pushEvent = useStudentStore((s) => s.pushEvent);
   const [articles, setArticles] = useState<Record<string, Article>>({});
   const [key, setKey] = useState('none');
-  const [value, setValue] = useState('');
+  const [lineValues, setLineValues] = useState<string[]>([]);
+  const [currentLine, setCurrentLine] = useState(0);
   const [started, setStarted] = useState(false);
+  const [paused, setPaused] = useState(false);
   const [done, setDone] = useState(false);
+  const [finalWpm, setFinalWpm] = useState<number | null>(null);
   const [elapsed, setElapsed] = useState(0);
   const [status, setStatus] = useState('');
   const [submitFailed, setSubmitFailed] = useState(false);
@@ -42,21 +83,26 @@ export default function TypingPage() {
   const startRef = useRef(0);
   const accumulatedRef = useRef(0);
   const activeSessionRef = useRef(0);
+  const doneRef = useRef(false);
+  const inputRefs = useRef<(HTMLInputElement | null)[]>([]);
 
   const article = articles[key] || { id: 0, label: '', text: '', language: 'en' };
-  const target = article.text;
+  const target = useMemo(() => normalizeTyping(article.text), [article.text]);
   const charsPerLine = Math.max(10, Number(settings?.charsPerLine) || 80);
+  const { lines, breaks } = useMemo(() => splitLines(target, charsPerLine), [target, charsPerLine]);
+  const typed = joinLines(lineValues, lines, breaks);
   const remaining = deadline ? Math.max(0, deadline - now) : 0;
   const timeUp = Boolean(deadline) && remaining <= 0 && !done;
 
   let correct = 0;
   let error = 0;
-  for (let index = 0; index < value.length; index++) {
-    if (index < target.length && value[index] === target[index]) correct++;
+  for (let index = 0; index < typed.length; index++) {
+    if (index < target.length && typed[index] === target[index]) correct++;
     else error++;
   }
   const minutes = elapsed / 1000 / 60;
-  const speed = minutes > 0 ? Math.round((correct / 5) / minutes) : 0;
+  const liveSpeed = minutes > 0 ? Math.round((correct / 5) / minutes) : 0;
+  const speed = done && finalWpm !== null ? finalWpm : liveSpeed;
   const standardMin = Number(article.language === 'zh' ? settings?.zhMin : settings?.enMin) || 0;
   const standardMax = Number(article.language === 'zh' ? settings?.zhMax : settings?.enMax) || 0;
   const metStandard = standardMin > 0 && speed >= standardMin;
@@ -73,9 +119,14 @@ export default function TypingPage() {
     pause();
     startRef.current = 0;
     accumulatedRef.current = 0;
+    doneRef.current = false;
     setElapsed(0);
-    setValue('');
+    setLineValues([]);
+    setCurrentLine(0);
+    setStarted(false);
+    setPaused(false);
     setDone(false);
+    setFinalWpm(null);
     setSubmitFailed(false);
     setStatus('');
     setHint(null);
@@ -134,8 +185,9 @@ export default function TypingPage() {
           setTeacherLocked(false);
         }
         if (data.result) {
+          doneRef.current = true;
           setDone(true);
-          setTeacherLocked(true);
+          setFinalWpm(Math.round(Number(data.result.wpm) || 0));
           setStatus(`${t('ui.common.submitted')} · ${data.result.wpm} WPM`);
         }
         return;
@@ -179,6 +231,16 @@ export default function TypingPage() {
   }, [openPage]));
 
   useEffect(() => {
+    setLineValues(Array.from({ length: lines.length }, () => ''));
+    setCurrentLine(0);
+  }, [lines]);
+
+  useEffect(() => {
+    if (done || paused || teacherLocked || timeUp) return;
+    inputRefs.current[currentLine]?.focus();
+  }, [currentLine, done, paused, teacherLocked, timeUp, lines.length]);
+
+  useEffect(() => {
     if (!started || done) return;
     const timer = window.setInterval(() => {
       setElapsed(accumulatedRef.current + (startedRef.current ? Date.now() - startRef.current : 0));
@@ -193,7 +255,8 @@ export default function TypingPage() {
   }, [activeSession]);
 
   useEffect(() => {
-    if (timeUp && !done && activeSession && value.length > 0) complete(value);
+    if (timeUp && !done && activeSession && typed.length > 0) complete(typed);
+    if (timeUp && !done && typed.length === 0) setStatus(t('ui.student.typing.timeUp'));
   }, [timeUp]);
 
   async function sendResult(nextValue: string): Promise<boolean> {
@@ -204,6 +267,7 @@ export default function TypingPage() {
       const extra = result.passed
         ? ` · ${t('ui.student.typing.passed')}`
         : ` · ${t('ui.student.typing.notPassed')}`;
+      setFinalWpm(Math.round(Number(result.wpm) || 0));
       setStatus(`${t('ui.common.submitted')} · ${result.wpm} WPM${extra}`);
       return true;
     } catch (err) {
@@ -214,22 +278,37 @@ export default function TypingPage() {
   }
 
   async function complete(nextValue: string) {
+    if (doneRef.current) return;
+    doneRef.current = true;
     pause();
     setDone(true);
     setStatus(t('ui.common.completed'));
     setElapsed(accumulatedRef.current);
-    if (await sendResult(nextValue)) markTask('typing');
+    if (await sendResult(nextValue)) {
+      markTask('typing');
+      pushEvent('typing', t('ui.student.home.typingDone'));
+    }
   }
 
-  function onChange(next: string) {
-    if (done || timeUp) return;
-    if (!startedRef.current) {
-      startedRef.current = true;
-      startRef.current = Date.now();
-      setStarted(true);
+  function ensureStarted() {
+    if (paused || startedRef.current) return;
+    startedRef.current = true;
+    startRef.current = Date.now();
+    setStarted(true);
+  }
+
+  function onLineChange(index: number, next: string) {
+    if (done || timeUp || teacherLocked || paused || index !== currentLine) return;
+    ensureStarted();
+    const values = lineValues.slice();
+    while (values.length < lines.length) values.push('');
+    values[index] = next;
+    setLineValues(values);
+    if (next === (lines[index] || '') && index + 1 < lines.length) {
+      setCurrentLine(index + 1);
     }
-    setValue(next);
-    if (next === target) complete(next);
+    const full = joinLines(values, lines, breaks);
+    if (full === target && target.length > 0) complete(full);
   }
 
   function chooseArticle(nextKey: string) {
@@ -244,95 +323,130 @@ export default function TypingPage() {
     if (reading && reading !== char) setHint({ char, pinyin: reading });
   }
 
+  function togglePause() {
+    if (paused) {
+      setPaused(false);
+      setStatus('');
+      return;
+    }
+    pause();
+    setPaused(true);
+    setStatus(t('ui.student.typing.paused'));
+  }
+
   const visibleArticles = Object.entries(articles).filter(([articleKey, item]) => {
     if (!search.trim()) return true;
     const query = search.trim().toLowerCase();
     return articleKey.toLowerCase() === query || item.label.toLowerCase().includes(query) || item.text.toLowerCase().includes(query);
   });
-
-  const lineCount = Math.max(1, Math.ceil(target.length / charsPerLine));
+  const articleFixed = Boolean(activeSession && settings?.mode === 'fixed');
+  const articleDisabled = articleFixed || typed.length > 0 || elapsed > 0 || done;
 
   return (
-    <section className="page active">
-      <header className="typing-bar">
-        <div className="typing-left">
-          <button className="ws-icon" type="button" onClick={() => navigate('/home')} aria-label={t('ui.common.back')}>←</button>
-          <strong>{t('ui.common.typing')}</strong>
+    <section className="page active typing-page">
+      <header className="typing-head">
+        <div className="typing-title">
+          <h1>{t('ui.common.typing')}</h1>
         </div>
         <div className="typing-stats">
+          <span>{t('ui.common.speed')}: <b className={metStandard ? 'pass' : ''}>{speed}</b></span>
+          <span>{t('ui.common.total')}: <b>{target.length}</b></span>
           <span>{t('ui.common.correct')}: <b>{correct}</b></span>
-          <span>{t('ui.common.time')}: <b>{formatClock(elapsed)}</b></span>
           <span>{t('ui.common.error')}: <b>{error}</b></span>
-          <span>{t('ui.common.speed')}: <b className={metStandard ? 'pass' : ''}>{speed}</b> WPM</span>
-          {standardMin ? <span>{t('ui.student.typing.standard', standardMin, standardMax)}</span> : null}
+          <span>{t('ui.common.time')}: <b>{formatClock(elapsed)}</b></span>
+          <span>{t('ui.student.typing.lines', lines.length)}</span>
           {deadline ? <span>{t('ui.student.typing.remaining', formatClock(remaining))}</span> : null}
-          <span>{t('ui.common.total')}: <b>{value.length}</b></span>
+          {standardMin ? <span>{t('ui.student.typing.standard', standardMin, standardMax)}</span> : null}
         </div>
       </header>
 
-      <div className="typing-body">
+      <div className="typing-toolbar">
         <div className="typing-picker">
+          <span>{t('ui.student.typing.article')}</span>
           <button
-            className="article-toggle"
             type="button"
-            disabled={Boolean(activeSession && settings?.mode === 'fixed') || started || done}
+            className="typing-article-toggle"
+            disabled={articleDisabled}
             onClick={() => setMenuOpen((open) => !open)}
           >
-            <span>{article.label || 'A - Article'}</span>
-            <span className="article-lines">≡</span>
+            {article.label || t('ui.common.typing')}
+            <span aria-hidden="true">▾</span>
           </button>
           {menuOpen ? (
-            <div className="article-menu">
+            <div className="typing-article-menu">
               <Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder={t('ui.common.searchPlaceholder')} autoFocus />
-              <div className="article-list">
+              <div className="typing-article-list">
                 {visibleArticles.map(([articleKey, item]) => (
-                  <button type="button" key={articleKey} className={articleKey === key ? 'active' : ''} onClick={() => chooseArticle(articleKey)}>{item.label}</button>
+                  <button
+                    type="button"
+                    key={articleKey}
+                    className={articleKey === key ? 'active' : ''}
+                    onClick={() => chooseArticle(articleKey)}
+                  >
+                    {item.label}
+                  </button>
                 ))}
-                {!visibleArticles.length ? <button type="button" disabled>{t('ui.common.noResults')}</button> : null}
               </div>
             </div>
           ) : null}
         </div>
-
-        <div className="typing-text">
-          {Array.from({ length: lineCount }, (_, lineIndex) => (
-            <div className="typing-line" key={lineIndex}>
-              {target.slice(lineIndex * charsPerLine, (lineIndex + 1) * charsPerLine).split('').map((char, offset) => {
-                const index = lineIndex * charsPerLine + offset;
-                let cls = 'pending';
-                if (index < value.length) cls = value[index] === char ? 'ok' : 'bad';
-                else if (index === value.length && !done) cls += ' cursor';
-                return (
-                  <span
-                    key={index}
-                    className={`${cls} hintable`}
-                    onClick={() => showHint(char)}
-                  >
-                    {char}
-                  </span>
-                );
-              })}
-            </div>
-          ))}
-        </div>
-        {hint ? <div className="typing-hint"><b>{hint.char}</b> {hint.pinyin}</div> : null}
-
-        <Input
-          className="typing-input"
-          value={value}
-          disabled={teacherLocked || done || timeUp}
-          maxLength={target.length}
-          onChange={(event) => onChange(event.target.value)}
-          placeholder={t('ui.student.typing.placeholder')}
-          autoComplete="off"
-          spellCheck={false}
-        />
-        <div className="typing-status">{timeUp && !done ? t('ui.student.typing.timeUp') : status}</div>
-        <div className="typing-controls">
-          {submitFailed ? <Button type="primary" onClick={async () => { if (await sendResult(value)) markTask('typing'); }}>{t('ui.common.retry')}</Button> : null}
-          <Button onClick={() => { reset(); }}>{t('ui.common.reset')}</Button>
+        <div className="typing-actions">
+          <button type="button" onClick={togglePause} disabled={done || teacherLocked || timeUp}>
+            {paused ? t('ui.common.continue') : t('ui.common.stop')}
+          </button>
+          <button type="button" onClick={reset}>{t('ui.common.reset')}</button>
+          <button type="button" onClick={() => { pause(); navigate('/home'); }}>{t('ui.common.close')}</button>
         </div>
       </div>
+
+      {status ? <div className="typing-status">{status}</div> : null}
+      {submitFailed ? (
+        <div className="typing-status">
+          <Button type="primary" onClick={async () => {
+            if (await sendResult(typed)) {
+              markTask('typing');
+              pushEvent('typing', t('ui.student.home.typingDone'));
+            }
+          }}>{t('ui.common.retry')}</Button>
+        </div>
+      ) : null}
+
+      <div className="typing-lines">
+        {lines.map((line, index) => {
+          const input = lineValues[index] ?? '';
+          const isCurrent = index === currentLine && !done && !paused && !timeUp && !teacherLocked;
+          return (
+            <div className={`typing-line-block${isCurrent ? ' current' : ''}`} key={index}>
+              <div className="typing-line-text">
+                {Array.from(line).map((char, charIndex) => {
+                  let state = 'pending';
+                  if (charIndex < input.length) state = input[charIndex] === char ? 'ok' : 'bad';
+                  else if (isCurrent && charIndex === input.length) state = 'cursor';
+                  return (
+                    <span key={charIndex} className={`${state} hintable`} onClick={() => showHint(char)}>
+                      {char === ' ' ? '\u00a0' : char}
+                    </span>
+                  );
+                })}
+              </div>
+              <input
+                ref={(element) => { inputRefs.current[index] = element; }}
+                className="typing-line-input"
+                value={input}
+                disabled={!isCurrent}
+                onChange={(event) => onLineChange(index, event.target.value)}
+                placeholder={isCurrent ? t('ui.student.typing.placeholder') : ''}
+                autoComplete="off"
+                spellCheck={false}
+                maxLength={line.length}
+                aria-label={`${t('ui.common.typing')} ${index + 1}`}
+              />
+            </div>
+          );
+        })}
+      </div>
+
+      {hint ? <div className="typing-hint"><b>{hint.char}</b> {hint.pinyin}</div> : null}
     </section>
   );
 }

@@ -20,7 +20,6 @@
   .home-card p{margin:6px 0 0;color:var(--muted);font-size:13px}
   .home-card .card-bottom{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:22px}
   .card-index{font-size:28px;font-weight:700;letter-spacing:-.03em;color:#bbb}
-  .card-tag.done{background:var(--ink);color:#fff;border-color:var(--ink);font-size:11px;font-weight:600;padding:2px 8px;border-radius:999px;border:1.5px solid var(--ink);white-space:nowrap}
   .card-btn{padding:7px 14px;border-radius:5px;font-size:13px;font-weight:600;white-space:nowrap}
 
   .home-bottom{

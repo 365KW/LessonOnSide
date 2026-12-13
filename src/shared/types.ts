@@ -407,7 +407,6 @@ export type StudentHomeworkItem = {
 
 export type StudentHomeworkResponse = {
   homework: StudentHomeworkItem[];
-  freeSubmission: HomeworkSubmissionInfo | null;
   defaultMaxSizeMb: number;
 };
 

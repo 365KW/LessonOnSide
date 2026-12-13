@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -19,7 +20,7 @@ import (
 var schemaSQL string
 
 // SeedPassword is the password of the default teacher account.
-const SeedPassword = "demo"
+const SeedPassword = "los666"
 
 // Open creates the database file if needed, migrates the schema and seeds the
 // default school configuration. The returned handle is safe for concurrent use.
@@ -88,6 +89,9 @@ var migrations = [][]string{
 		    AND id NOT IN (SELECT student_id FROM quick_answer)`,
 		`INSERT OR IGNORE INTO app_setting(key, value) VALUES ('seed_version', '2')`,
 	},
+	{
+		`ALTER TABLE session ADD COLUMN expires_at TEXT`,
+	},
 }
 
 func migrate(ctx context.Context, database *sql.DB) error {
@@ -112,6 +116,9 @@ func migrate(ctx context.Context, database *sql.DB) error {
 		}
 		for _, statement := range migrations[next-2] {
 			if _, err := tx.ExecContext(ctx, statement); err != nil {
+				if strings.Contains(err.Error(), "duplicate column name") {
+					continue
+				}
 				tx.Rollback()
 				return fmt.Errorf("migration %d: %w", next, err)
 			}

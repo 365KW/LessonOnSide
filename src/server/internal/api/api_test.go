@@ -74,7 +74,7 @@ func (c *client) do(method, path, token string, body any) (int, map[string]any) 
 func (c *client) loginTeacher() string {
 	c.t.Helper()
 	code, body := c.do("POST", "/api/auth/login", "", map[string]any{
-		"role": "teacher", "username": "teacher", "password": "demo",
+		"role": "teacher", "username": "teacher", "password": "los666",
 	})
 	if code != http.StatusOK {
 		c.t.Fatalf("teacher login = %d: %v", code, body)
@@ -184,7 +184,7 @@ func TestRegistrationCodes(t *testing.T) {
 
 	c.setHostname(teacher, 10, "PC-10")
 	enroll := c.createCode(teacher)
-	status, body := c.register(enroll, "New Student", "secret", "PC-10", "fp-10")
+	status, body := c.register(enroll, "New Student", "secret123", "PC-10", "fp-10")
 	if status != http.StatusOK {
 		t.Fatalf("register = %d: %v", status, body)
 	}
@@ -212,28 +212,28 @@ func TestRegistrationCodes(t *testing.T) {
 		t.Fatalf("renamed roster = %v", roster)
 	}
 
-	status, body = c.register(enroll, "Other Student", "secret", "PC-10", "fp-10")
+	status, body = c.register(enroll, "Other Student", "secret123", "PC-10", "fp-10")
 	if status != http.StatusConflict || errorCode(body) != "code_used_on_machine" {
 		t.Fatalf("same code on same machine = %d / %s", status, errorCode(body))
 	}
 	secondCode := c.createCode(teacher)
-	status, body = c.register(secondCode, "Other Student", "secret", "PC-10", "fp-10")
+	status, body = c.register(secondCode, "Other Student", "secret123", "PC-10", "fp-10")
 	if status != http.StatusConflict || errorCode(body) != "seat_registered" {
 		t.Fatalf("duplicate machine = %d / %s", status, errorCode(body))
 	}
 
-	status, body = c.register(enroll, "Other Student", "secret", "PC-10", "fp-other")
+	status, body = c.register(enroll, "Other Student", "secret123", "PC-10", "fp-other")
 	if status != http.StatusConflict || errorCode(body) != "fingerprint_mismatch" {
 		t.Fatalf("changed fingerprint = %d / %s", status, errorCode(body))
 	}
 
 	c.setHostname(teacher, 11, "PC-11")
-	status, body = c.register(enroll, "Clone Student", "secret", "PC-11", "fp-10")
+	status, body = c.register(enroll, "Clone Student", "secret123", "PC-11", "fp-10")
 	if status != http.StatusConflict || errorCode(body) != "fingerprint_conflict" {
 		t.Fatalf("cloned fingerprint = %d / %s", status, errorCode(body))
 	}
 
-	status, body = c.register(enroll, "Reviewed Student", "secret", "PC-11", "fp-11")
+	status, body = c.register(enroll, "Reviewed Student", "secret123", "PC-11", "fp-11")
 	if status != http.StatusConflict || errorCode(body) != "name_taken" {
 		t.Fatalf("duplicate name = %d / %s", status, errorCode(body))
 	}
@@ -244,7 +244,7 @@ func TestRegistrationCodes(t *testing.T) {
 		t.Fatalf("duplicate hostname = %d / %s", status, errorCode(body))
 	}
 
-	status, body = c.register("NOPE1234", "Third Student", "secret", "PC-12", "fp-12")
+	status, body = c.register("NOPE1234", "Third Student", "secret123", "PC-12", "fp-12")
 	if status != http.StatusUnauthorized || errorCode(body) != "invalid_code" {
 		t.Fatalf("invalid code = %d / %s", status, errorCode(body))
 	}
@@ -259,7 +259,7 @@ func TestRegistrationCodes(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("revoke code = %d: %v", status, body)
 	}
-	status, body = c.register(revokedCode, "Revoked Student", "secret", "PC-12", "fp-12")
+	status, body = c.register(revokedCode, "Revoked Student", "secret123", "PC-12", "fp-12")
 	if status != http.StatusUnauthorized || errorCode(body) != "invalid_code" {
 		t.Fatalf("revoked code = %d / %s", status, errorCode(body))
 	}
@@ -269,7 +269,7 @@ func TestRegistrationCodes(t *testing.T) {
 		t.Fatalf("weak password = %d / %s", status, errorCode(body))
 	}
 
-	status, body = c.register(enroll, "No Computer", "secret", "UNKNOWN-PC", "fp-unknown")
+	status, body = c.register(enroll, "No Computer", "secret123", "UNKNOWN-PC", "fp-unknown")
 	if status != http.StatusConflict || errorCode(body) != "machine_not_enrolled" {
 		t.Fatalf("unknown computer = %d / %s", status, errorCode(body))
 	}
@@ -278,15 +278,15 @@ func TestRegistrationCodes(t *testing.T) {
 	if code, body := c.do("POST", "/api/classroom/lesson/start", teacher, nil); code != http.StatusOK {
 		t.Fatalf("start lesson = %d: %v", code, body)
 	}
-	status, body = c.studentLogin("", "Reviewed Student", "secret", "PC-10", "fp-auto", "fp-10")
+	status, body = c.studentLogin("", "Reviewed Student", "secret123", "PC-10", "fp-auto", "fp-10")
 	if status != http.StatusOK {
 		t.Fatalf("known hardware change = %d / %s", status, errorCode(body))
 	}
-	status, body = c.studentLogin("", "Reviewed Student", "secret", "PC-10", "fp-auto")
+	status, body = c.studentLogin("", "Reviewed Student", "secret123", "PC-10", "fp-auto")
 	if status != http.StatusOK {
 		t.Fatalf("auto-updated fingerprint should be accepted = %d / %s", status, errorCode(body))
 	}
-	status, body = c.studentLogin("", "Reviewed Student", "secret", "PC-10", "fp-10")
+	status, body = c.studentLogin("", "Reviewed Student", "secret123", "PC-10", "fp-10")
 	if status != http.StatusConflict || errorCode(body) != "fingerprint_mismatch" {
 		t.Fatalf("old fingerprint should be stale = %d / %s", status, errorCode(body))
 	}
@@ -296,7 +296,7 @@ func TestRegistrationCodes(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("reset fingerprint = %d: %v", status, body)
 	}
-	status, body = c.studentLogin("", "Reviewed Student", "secret", "PC-10", "fp-replaced")
+	status, body = c.studentLogin("", "Reviewed Student", "secret123", "PC-10", "fp-replaced")
 	if status != http.StatusOK {
 		t.Fatalf("replaced machine should enroll after reset: %d / %s", status, errorCode(body))
 	}
@@ -306,7 +306,7 @@ func TestRegistrationCodes(t *testing.T) {
 		t.Fatalf("switch class = %d: %v", code, body)
 	}
 	c.setHostname(teacher, 14, "PC-14")
-	status, body = c.register(enroll, "Late Student", "secret", "PC-14", "fp-14")
+	status, body = c.register(enroll, "Late Student", "secret123", "PC-14", "fp-14")
 	if status != http.StatusConflict || errorCode(body) != "wrong_class" {
 		t.Fatalf("stale class code = %d / %s", status, errorCode(body))
 	}
@@ -338,7 +338,7 @@ func TestClassroomLoginFlow(t *testing.T) {
 
 	// Self-registration creates the account; the same machine cannot be
 	// registered twice. The lesson state does not gate sign-in.
-	studentToken, _ := c.registerOK(teacher, "Student 01", "demo", 1)
+	studentToken, _ := c.registerOK(teacher, "Student 01", "demo1234", 1)
 	_, body = c.do("GET", "/api/classroom", teacher, nil)
 	firstClass := body["classes"].([]any)[0].(map[string]any)
 	if _, ok := firstClass["seatCount"]; ok {
@@ -352,7 +352,7 @@ func TestClassroomLoginFlow(t *testing.T) {
 	}
 	c.setHostname(teacher, 2, "PC-02")
 
-	code, body = c.studentLogin("Class 01", "Student 01", "demo", "PC-01", "fp-01")
+	code, body = c.studentLogin("Class 01", "Student 01", "demo1234", "PC-01", "fp-01")
 	if code != http.StatusOK {
 		t.Fatalf("closed lesson login = %d: %v", code, body)
 	}
@@ -366,12 +366,12 @@ func TestClassroomLoginFlow(t *testing.T) {
 	}
 
 	// The client no longer sends a class; the server uses the current one.
-	code, body = c.studentLogin("", "Student 01", "demo", "PC-01", "fp-01")
+	code, body = c.studentLogin("", "Student 01", "demo1234", "PC-01", "fp-01")
 	if code != http.StatusOK {
 		t.Fatalf("login without class = %d: %v", code, body)
 	}
 
-	code, body = c.studentLogin("Class 02", "Student 01", "demo", "PC-01", "fp-01")
+	code, body = c.studentLogin("Class 02", "Student 01", "demo1234", "PC-01", "fp-01")
 	if code != http.StatusConflict || errorCode(body) != "wrong_class" {
 		t.Fatalf("wrong class login = %d / %s", code, errorCode(body))
 	}
@@ -381,12 +381,12 @@ func TestClassroomLoginFlow(t *testing.T) {
 		t.Fatalf("wrong password = %d: %v", code, body)
 	}
 
-	code, body = c.studentLogin("Class 01", "Student 01", "demo", "PC-01", "fp-other")
+	code, body = c.studentLogin("Class 01", "Student 01", "demo1234", "PC-01", "fp-other")
 	if code != http.StatusConflict || errorCode(body) != "fingerprint_mismatch" {
 		t.Fatalf("fingerprint mismatch = %d / %s", code, errorCode(body))
 	}
 
-	code, body = c.studentLogin("Class 01", "Student 01", "demo", "PC-02", "fp-02")
+	code, body = c.studentLogin("Class 01", "Student 01", "demo1234", "PC-02", "fp-02")
 	if code != http.StatusOK {
 		t.Fatalf("login from another machine = %d / %s", code, errorCode(body))
 	}
@@ -397,14 +397,14 @@ func TestClassroomLoginFlow(t *testing.T) {
 	}
 
 	code, body = c.do("POST", "/api/auth/login", "", map[string]any{
-		"role": "student", "class": "Class 01", "name": "Student 01", "password": "demo", "seat": 5,
+		"role": "student", "class": "Class 01", "name": "Student 01", "password": "demo1234", "seat": 5,
 		"hostname": "PC-01", "fingerprint": "fp-01",
 	})
 	if code != http.StatusOK {
 		t.Fatalf("login with stale seat = %d / %s", code, errorCode(body))
 	}
 
-	code, body = c.studentLogin("Class 01", "Student 01", "demo", "PC-01", "fp-01")
+	code, body = c.studentLogin("Class 01", "Student 01", "demo1234", "PC-01", "fp-01")
 	if code != http.StatusOK {
 		t.Fatalf("student login = %d: %v", code, body)
 	}
@@ -485,9 +485,9 @@ func TestClassroomLoginFlow(t *testing.T) {
 		t.Fatalf("old class token = %d: %v", code, body)
 	}
 
-	classTwoToken, _ := c.registerOK(teacher, "Student 01", "demo", 5)
+	classTwoToken, _ := c.registerOK(teacher, "Student 01", "demo1234", 5)
 
-	code, body = c.studentLogin("Class 02", "Student 01", "demo", "PC-05", "fp-05")
+	code, body = c.studentLogin("Class 02", "Student 01", "demo1234", "PC-05", "fp-05")
 	if code != http.StatusOK {
 		t.Fatalf("new class closed login = %d: %v", code, body)
 	}
@@ -497,14 +497,14 @@ func TestClassroomLoginFlow(t *testing.T) {
 		t.Fatalf("start after switch = %d", code)
 	}
 
-	code, body = c.studentLogin("Class 02", "Student 01", "demo", "PC-05", "fp-05")
+	code, body = c.studentLogin("Class 02", "Student 01", "demo1234", "PC-05", "fp-05")
 	if code != http.StatusOK {
 		t.Fatalf("class 02 login = %d: %v", code, body)
 	}
 	rotatedToken, _ := body["token"].(string)
 
 	// Signing in again rotates the token; the old one stops working.
-	code, _ = c.studentLogin("Class 02", "Student 01", "demo", "PC-05", "fp-05")
+	code, _ = c.studentLogin("Class 02", "Student 01", "demo1234", "PC-05", "fp-05")
 	if code != http.StatusOK {
 		t.Fatalf("re-login = %d", code)
 	}
@@ -653,7 +653,7 @@ func TestGuideFlow(t *testing.T) {
 		t.Fatalf("clone guide = %d: %v", code, body)
 	}
 
-	studentToken, _ := c.registerOK(teacher, "Guide Student", "demo", 3)
+	studentToken, _ := c.registerOK(teacher, "Guide Student", "demo1234", 3)
 
 	code, body = c.do("GET", "/api/guides", studentToken, nil)
 	if code != http.StatusOK || listLen(body["guides"]) != 1 {
@@ -760,7 +760,7 @@ func TestQuizFlow(t *testing.T) {
 		t.Fatalf("start lesson = %d", code)
 	}
 
-	studentToken, _ := c.registerOK(teacher, "Quiz Student", "demo", 4)
+	studentToken, _ := c.registerOK(teacher, "Quiz Student", "demo1234", 4)
 
 	code, body = c.do("GET", "/api/quizzes", studentToken, nil)
 	if code != http.StatusOK || listLen(body["quizzes"]) != 1 {
@@ -846,7 +846,7 @@ func TestTypingFlow(t *testing.T) {
 	}
 	sessionID := int64(body["id"].(float64))
 
-	studentToken, _ := c.registerOK(teacher, "Typing Student", "demo", 6)
+	studentToken, _ := c.registerOK(teacher, "Typing Student", "demo1234", 6)
 	code, body = c.do("GET", "/api/typing/articles", studentToken, nil)
 	if code != http.StatusOK || listLen(body["articles"]) != 1 {
 		t.Fatalf("student articles = %d: %v", code, body)
@@ -929,7 +929,7 @@ func TestTypingFlow(t *testing.T) {
 func TestClassroomUpdateValidationIsAtomic(t *testing.T) {
 	c := newClient(t)
 	teacher := c.loginTeacher()
-	studentToken, _ := c.registerOK(teacher, "Atomic Student", "demo", 2)
+	studentToken, _ := c.registerOK(teacher, "Atomic Student", "demo1234", 2)
 
 	code, body := c.do("PUT", "/api/classroom", teacher, map[string]any{
 		"className": "Class 02", "seatRows": 31,
@@ -949,7 +949,7 @@ func TestClassroomUpdateValidationIsAtomic(t *testing.T) {
 func TestDeleteStudentWithQuickAnswer(t *testing.T) {
 	c := newClient(t)
 	teacher := c.loginTeacher()
-	studentToken, studentBody := c.registerOK(teacher, "Answer Student", "demo", 3)
+	studentToken, studentBody := c.registerOK(teacher, "Answer Student", "demo1234", 3)
 	studentID := int64(studentBody["user"].(map[string]any)["id"].(float64))
 
 	if code, _ := c.do("POST", "/api/classroom/lesson/start", teacher, nil); code != http.StatusOK {
@@ -978,7 +978,7 @@ func TestDeleteClassWithReferences(t *testing.T) {
 
 	c.setHostname(teacher, 4, "PC-04")
 	enroll := c.createCode(teacher)
-	status, body := c.register(enroll, "Ref Student", "demo", "PC-04", "fp-04")
+	status, body := c.register(enroll, "Ref Student", "demo1234", "PC-04", "fp-04")
 	if status != http.StatusOK {
 		t.Fatalf("register = %d: %v", status, body)
 	}
@@ -1037,7 +1037,7 @@ func TestDeleteClassWithReferences(t *testing.T) {
 func TestLargeAttachmentAccepted(t *testing.T) {
 	c := newClient(t)
 	teacher := c.loginTeacher()
-	_, studentBody := c.registerOK(teacher, "File Student", "demo", 5)
+	_, studentBody := c.registerOK(teacher, "File Student", "demo1234", 5)
 	studentID := int64(studentBody["user"].(map[string]any)["id"].(float64))
 
 	data := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte("x"), 2<<20))
@@ -1181,7 +1181,7 @@ func TestEventsDefaultToLive(t *testing.T) {
 func TestQuickResponseFlow(t *testing.T) {
 	c := newClient(t)
 	teacher := c.loginTeacher()
-	studentToken, _ := c.registerOK(teacher, "Quick Student", "demo", 4)
+	studentToken, _ := c.registerOK(teacher, "Quick Student", "demo1234", 4)
 
 	code, body := c.do("POST", "/api/quick-response", teacher, map[string]any{
 		"question": "Pick B", "options": []string{"A", "B", "C"}, "correctIndex": 1, "durationSeconds": 60,
@@ -1287,7 +1287,7 @@ func TestEnrollmentRequests(t *testing.T) {
 	}
 
 	enroll := c.createCode(teacher)
-	status, body = c.register(enroll, "New Student", "secret", "NEW-PC", "fp-new")
+	status, body = c.register(enroll, "New Student", "secret123", "NEW-PC", "fp-new")
 	if status != http.StatusOK {
 		t.Fatalf("register approved machine = %d: %v", status, body)
 	}
@@ -1315,9 +1315,9 @@ func TestMessagingFlow(t *testing.T) {
 	c := newClient(t)
 	teacher := c.loginTeacher()
 
-	studentToken, studentBody := c.registerOK(teacher, "Msg Student", "demo", 7)
+	studentToken, studentBody := c.registerOK(teacher, "Msg Student", "demo1234", 7)
 	studentID := int64(studentBody["user"].(map[string]any)["id"].(float64))
-	otherToken, _ := c.registerOK(teacher, "Other Student", "demo", 8)
+	otherToken, _ := c.registerOK(teacher, "Other Student", "demo1234", 8)
 
 	code, body := c.do("POST", "/api/messages", studentToken, map[string]any{"body": "Hello teacher"})
 	if code != http.StatusOK {
@@ -1413,7 +1413,7 @@ func TestAdminManagement(t *testing.T) {
 	c := newClient(t)
 	teacher := c.loginTeacher()
 
-	studentToken, studentBody := c.registerOK(teacher, "Manage Student", "demo", 9)
+	studentToken, studentBody := c.registerOK(teacher, "Manage Student", "demo1234", 9)
 	studentID := int64(studentBody["user"].(map[string]any)["id"].(float64))
 
 	status, body := c.do("POST", "/api/classes", teacher, map[string]any{"name": "Class 09"})
@@ -1556,7 +1556,7 @@ func TestSeatLimitFollowsSeatCount(t *testing.T) {
 func TestSeatCountCannotHideSeatedStudents(t *testing.T) {
 	c := newClient(t)
 	teacher := c.loginTeacher()
-	c.registerOK(teacher, "Seated Student", "demo", 5)
+	c.registerOK(teacher, "Seated Student", "demo1234", 5)
 
 	status, body := c.do("PUT", "/api/classroom", teacher, map[string]any{"seatRows": 2, "seatColumns": 2})
 	if status != http.StatusConflict || errorCode(body) != "seat_in_use" {
@@ -1570,7 +1570,7 @@ func TestSeatCountCannotHideSeatedStudents(t *testing.T) {
 func TestEventsAreRoleScoped(t *testing.T) {
 	c := newClient(t)
 	teacher := c.loginTeacher()
-	studentToken, _ := c.registerOK(teacher, "Scope Student", "demo", 7)
+	studentToken, _ := c.registerOK(teacher, "Scope Student", "demo1234", 7)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
@@ -1584,7 +1584,7 @@ func TestEventsAreRoleScoped(t *testing.T) {
 	}
 	defer resp.Body.Close()
 
-	c.registerOK(teacher, "Other Student", "demo", 8)
+	c.registerOK(teacher, "Other Student", "demo1234", 8)
 	if code, body := c.do("POST", "/api/classroom/lesson/start", teacher, nil); code != http.StatusOK {
 		t.Fatalf("start lesson = %d: %v", code, body)
 	}
@@ -1605,7 +1605,7 @@ func TestEventsAreRoleScoped(t *testing.T) {
 func TestLiveActivitiesClose(t *testing.T) {
 	c := newClient(t)
 	teacher := c.loginTeacher()
-	studentToken, _ := c.registerOK(teacher, "Live Student", "demo", 6)
+	studentToken, _ := c.registerOK(teacher, "Live Student", "demo1234", 6)
 	if code, body := c.do("POST", "/api/classroom/lesson/start", teacher, nil); code != http.StatusOK {
 		t.Fatalf("start lesson = %d: %v", code, body)
 	}
@@ -1671,7 +1671,7 @@ func TestLiveActivitiesClose(t *testing.T) {
 func TestReleaseStudentSession(t *testing.T) {
 	c := newClient(t)
 	teacher := c.loginTeacher()
-	studentToken, body := c.registerOK(teacher, "Stuck Student", "demo", 9)
+	studentToken, body := c.registerOK(teacher, "Stuck Student", "demo1234", 9)
 	studentID := int64(body["user"].(map[string]any)["id"].(float64))
 
 	code, snap := c.do("GET", "/api/classroom", teacher, nil)
@@ -1690,7 +1690,7 @@ func TestReleaseStudentSession(t *testing.T) {
 func TestRegisterAttemptsAreRateLimited(t *testing.T) {
 	c := newClient(t)
 	for i := 0; i < 12; i++ {
-		status, _ := c.register("NOPE1234", "Rate Student", "secret", "PC-01", "fp-rate")
+		status, _ := c.register("NOPE1234", "Rate Student", "secret123", "PC-01", "fp-rate")
 		if status == http.StatusTooManyRequests {
 			return
 		}
@@ -1706,18 +1706,18 @@ func TestTeacherPasswordChange(t *testing.T) {
 	if code != http.StatusUnauthorized || errorCode(body) != "invalid_current_password" {
 		t.Fatalf("wrong current password = %d / %s", code, errorCode(body))
 	}
-	code, body = c.do("PUT", "/api/auth/password", teacher, map[string]any{"currentPassword": "demo", "newPassword": "short"})
+	code, body = c.do("PUT", "/api/auth/password", teacher, map[string]any{"currentPassword": "los666", "newPassword": "short"})
 	if code != http.StatusBadRequest || errorCode(body) != "weak_new_password" {
 		t.Fatalf("weak new password = %d / %s", code, errorCode(body))
 	}
-	code, body = c.do("PUT", "/api/auth/password", teacher, map[string]any{"currentPassword": "demo", "newPassword": "new-secret"})
+	code, body = c.do("PUT", "/api/auth/password", teacher, map[string]any{"currentPassword": "los666", "newPassword": "new-secret"})
 	if code != http.StatusOK {
 		t.Fatalf("change password = %d: %v", code, body)
 	}
 	if code, _ := c.do("GET", "/api/me", teacher, nil); code != http.StatusOK {
 		t.Fatalf("current session did not survive the change")
 	}
-	if code, _ := c.do("POST", "/api/auth/login", "", map[string]any{"role": "teacher", "username": "teacher", "password": "demo"}); code != http.StatusUnauthorized {
+	if code, _ := c.do("POST", "/api/auth/login", "", map[string]any{"role": "teacher", "username": "teacher", "password": "los666"}); code != http.StatusUnauthorized {
 		t.Fatalf("old password still works = %d", code)
 	}
 	if code, _ := c.do("POST", "/api/auth/login", "", map[string]any{"role": "teacher", "username": "teacher", "password": "new-secret"}); code != http.StatusOK {
@@ -1728,24 +1728,24 @@ func TestTeacherPasswordChange(t *testing.T) {
 func TestStudentPasswordChange(t *testing.T) {
 	c := newClient(t)
 	teacher := c.loginTeacher()
-	studentToken, _ := c.registerOK(teacher, "Password Student", "demo", 4)
+	studentToken, _ := c.registerOK(teacher, "Password Student", "demo1234", 4)
 
 	code, body := c.do("PUT", "/api/auth/password", studentToken, map[string]any{"currentPassword": "wrong", "newPassword": "new-secret"})
 	if code != http.StatusUnauthorized || errorCode(body) != "invalid_current_password" {
 		t.Fatalf("wrong current password = %d / %s", code, errorCode(body))
 	}
-	code, body = c.do("PUT", "/api/auth/password", studentToken, map[string]any{"currentPassword": "demo", "newSecret": "new-secret"})
+	code, body = c.do("PUT", "/api/auth/password", studentToken, map[string]any{"currentPassword": "demo1234", "newSecret": "new-secret"})
 	if code != http.StatusBadRequest {
 		t.Fatalf("unknown field = %d: %v", code, body)
 	}
-	code, body = c.do("PUT", "/api/auth/password", studentToken, map[string]any{"currentPassword": "demo", "newPassword": "new-secret"})
+	code, body = c.do("PUT", "/api/auth/password", studentToken, map[string]any{"currentPassword": "demo1234", "newPassword": "new-secret"})
 	if code != http.StatusOK {
 		t.Fatalf("change student password = %d: %v", code, body)
 	}
 	if code, _ := c.do("GET", "/api/me", studentToken, nil); code != http.StatusOK {
 		t.Fatalf("student session did not survive the change")
 	}
-	if code, _ := c.studentLogin("Class 01", "Password Student", "demo", "PC-04", "fp-04"); code != http.StatusUnauthorized {
+	if code, _ := c.studentLogin("Class 01", "Password Student", "demo1234", "PC-04", "fp-04"); code != http.StatusUnauthorized {
 		t.Fatalf("old student password still works = %d", code)
 	}
 	if code, body := c.studentLogin("Class 01", "Password Student", "new-secret", "PC-04", "fp-04"); code != http.StatusOK {
@@ -1783,7 +1783,7 @@ func TestBulkHostnameSwap(t *testing.T) {
 func TestStudentDirectoryAndHistory(t *testing.T) {
 	c := newClient(t)
 	teacher := c.loginTeacher()
-	studentToken, registered := c.registerOK(teacher, "Student 01", "demo", 1)
+	studentToken, registered := c.registerOK(teacher, "Student 01", "demo1234", 1)
 	user := registered["user"].(map[string]any)
 	studentID := int64(user["id"].(float64))
 

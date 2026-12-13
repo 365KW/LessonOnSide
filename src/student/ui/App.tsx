@@ -1,18 +1,19 @@
 import { Spin } from 'antd';
-import { useEffect, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
 import { Navigate, Route, Routes, useNavigate } from 'react-router-dom';
 import { API, setSessionBase } from './api';
 import { loadClassroom } from './classroom';
 import StudentLayout from './components/StudentLayout';
-import DmPage from './pages/DmPage';
-import GuidePage from './pages/GuidePage';
-import HomeworkPage from './pages/HomeworkPage';
-import HomePage from './pages/HomePage';
 import LoginPage from './pages/LoginPage';
-import ProfilePage from './pages/ProfilePage';
-import TestingPage from './pages/TestingPage';
-import TypingPage from './pages/TypingPage';
 import { useStudentStore } from './store';
+
+const DmPage = lazy(() => import('./pages/DmPage'));
+const GuidePage = lazy(() => import('./pages/GuidePage'));
+const HomeworkPage = lazy(() => import('./pages/HomeworkPage'));
+const HomePage = lazy(() => import('./pages/HomePage'));
+const ProfilePage = lazy(() => import('./pages/ProfilePage'));
+const TestingPage = lazy(() => import('./pages/TestingPage'));
+const TypingPage = lazy(() => import('./pages/TypingPage'));
 
 function RequireAuth({ children }: { children: ReactNode }) {
   const loggedIn = useStudentStore((s) => s.loggedIn);
@@ -76,25 +77,27 @@ export default function App() {
   }
 
   return (
-    <Routes>
-      <Route path="/login" element={loggedIn ? <Navigate to="/home" replace /> : <LoginPage />} />
-      <Route
-        element={
-          <RequireAuth>
-            <StudentLayout />
-          </RequireAuth>
-        }
-      >
-        <Route path="/" element={<Navigate to="/home" replace />} />
-        <Route path="/home" element={<HomePage />} />
-        <Route path="/profile" element={<ProfilePage />} />
-        <Route path="/guide" element={<GuidePage />} />
-        <Route path="/testing" element={<TestingPage />} />
-        <Route path="/typing" element={<TypingPage />} />
-        <Route path="/homework" element={<HomeworkPage />} />
-        <Route path="/dm" element={<DmPage />} />
-      </Route>
-      <Route path="*" element={<Navigate to="/" replace />} />
-    </Routes>
+    <Suspense fallback={<div className="boot-screen"><Spin size="large" /></div>}>
+      <Routes>
+        <Route path="/login" element={loggedIn ? <Navigate to="/home" replace /> : <LoginPage />} />
+        <Route
+          element={
+            <RequireAuth>
+              <StudentLayout />
+            </RequireAuth>
+          }
+        >
+          <Route path="/" element={<Navigate to="/home" replace />} />
+          <Route path="/home" element={<HomePage />} />
+          <Route path="/profile" element={<ProfilePage />} />
+          <Route path="/guide" element={<GuidePage />} />
+          <Route path="/testing" element={<TestingPage />} />
+          <Route path="/typing" element={<TypingPage />} />
+          <Route path="/homework" element={<HomeworkPage />} />
+          <Route path="/dm" element={<DmPage />} />
+        </Route>
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
+    </Suspense>
   );
 }

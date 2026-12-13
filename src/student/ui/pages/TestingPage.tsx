@@ -29,6 +29,7 @@ export default function TestingPage() {
   const { message, modal } = AntApp.useApp();
   const navigate = useNavigate();
   const markTask = useStudentStore((s) => s.markTask);
+  const pushEvent = useStudentStore((s) => s.pushEvent);
   const [assignments, setAssignments] = useState<QuizAssignmentSummary[]>([]);
   const [activeId, setActiveId] = useState(0);
   const [detail, setDetail] = useState<QuizAssignmentDetail | null>(null);
@@ -169,6 +170,7 @@ export default function TestingPage() {
       }
       const result = await API.quizSubmit(activeId);
       markTask('testing');
+      pushEvent('testing', t('ui.student.home.testingDone'));
       setDetail(await API.quizAssignment(activeId));
       await loadList();
       setSaveState('saved');

@@ -78,8 +78,8 @@ func findHomework(list []any, id int64) map[string]any {
 func TestHomeworkFlow(t *testing.T) {
 	c := newClient(t)
 	teacher := c.loginTeacher()
-	student, _ := c.registerOK(teacher, "Homework Student", "demo", 1)
-	other, _ := c.registerOK(teacher, "Second Student", "demo", 2)
+	student, _ := c.registerOK(teacher, "Homework Student", "demo1234", 1)
+	other, _ := c.registerOK(teacher, "Second Student", "demo1234", 2)
 
 	code, body := c.do("POST", "/api/homework", teacher, map[string]any{"title": "Essay"})
 	if code != http.StatusOK {
@@ -113,7 +113,7 @@ func TestHomeworkFlow(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("student homework list = %d: %v", code, body)
 	}
-	if len(body["homework"].([]any)) != 2 || body["freeSubmission"] != nil {
+	if len(body["homework"].([]any)) != 2 {
 		t.Fatalf("student homework list = %v", body)
 	}
 
@@ -193,24 +193,6 @@ func TestHomeworkFlow(t *testing.T) {
 		t.Fatalf("student delete = %d: %v", code, body)
 	}
 
-	code, body = c.upload("/api/homework/submit", student, "free.txt", []byte("free"))
-	if code != http.StatusOK {
-		t.Fatalf("free upload = %d: %v", code, body)
-	}
-	code, body = c.upload("/api/homework/submit", student, "free2.txt", []byte("free two"))
-	if code != http.StatusOK {
-		t.Fatalf("free replace = %d: %v", code, body)
-	}
-	code, body = c.do("GET", "/api/homework", teacher, nil)
-	free := body["freeSubmissions"].([]any)
-	if code != http.StatusOK || len(free) != 1 || free[0].(map[string]any)["filename"] != "free2.txt" {
-		t.Fatalf("teacher free submissions = %d: %v", code, body)
-	}
-	code, body = c.do("GET", "/api/homework", student, nil)
-	if code != http.StatusOK || body["freeSubmission"].(map[string]any)["filename"] != "free2.txt" {
-		t.Fatalf("student free submission = %d: %v", code, body)
-	}
-
 	code, body = c.do("DELETE", fmt.Sprintf("/api/homework/%d", homeworkID), teacher, nil)
 	if code != http.StatusOK {
 		t.Fatalf("delete homework = %d: %v", code, body)
@@ -236,7 +218,7 @@ func TestHomeworkFlow(t *testing.T) {
 	if code, _ := c.do("PUT", "/api/classroom", teacher, map[string]any{"classId": 1}); code != http.StatusOK {
 		t.Fatalf("switch back = %d", code)
 	}
-	code, body = c.studentLogin("", "Homework Student", "demo", "PC-01", "fp-01")
+	code, body = c.studentLogin("", "Homework Student", "demo1234", "PC-01", "fp-01")
 	if code != http.StatusOK {
 		t.Fatalf("student re-login = %d: %v", code, body)
 	}
@@ -249,10 +231,6 @@ func TestHomeworkFlow(t *testing.T) {
 	if code != http.StatusOK || findHomework(body["homework"].([]any), otherHomework) == nil {
 		t.Fatalf("other class list = %d: %v", code, body)
 	}
-	if len(body["freeSubmissions"].([]any)) != 0 {
-		t.Fatalf("free submissions leaked across classes: %v", body)
-	}
-
 	code, body = c.do("GET", "/api/homework", "", nil)
 	if code != http.StatusUnauthorized {
 		t.Fatalf("anonymous homework list = %d: %v", code, body)

@@ -12,7 +12,7 @@ import (
 )
 
 const (
-	pbkdf2Iterations = 120_000
+	pbkdf2Iterations = 600_000
 	saltLength       = 16
 	keyLength        = 32
 )

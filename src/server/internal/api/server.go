@@ -180,7 +180,6 @@ func (s *Server) routes() {
 
 	s.mux.Handle("GET /api/homework", s.authed(s.handleHomeworkList))
 	s.mux.Handle("POST /api/homework", s.authed(s.handleCreateHomework))
-	s.mux.Handle("POST /api/homework/submit", s.authed(s.handleHomeworkSubmit))
 	s.mux.Handle("PUT /api/homework/{id}", s.authed(s.handleUpdateHomework))
 	s.mux.Handle("DELETE /api/homework/{id}", s.authed(s.handleDeleteHomework))
 	s.mux.Handle("GET /api/homework/{id}/submissions", s.authed(s.handleHomeworkSubmissions))
@@ -271,14 +270,20 @@ func allowedOrigin(origin string) bool {
 
 // ---------- shared helpers ----------
 
+const (
+	sessionTTL           = 12 * time.Hour
+	sessionTouchInterval = 30 * time.Second
+)
+
 type session struct {
-	TokenHash string
-	Role      string
-	TeacherID int64
-	StudentID int64
-	ClassID   int64
-	SeatNo    int64
-	Machine   string
+	TokenHash  string
+	Role       string
+	TeacherID  int64
+	StudentID  int64
+	ClassID    int64
+	SeatNo     int64
+	Machine    string
+	LastSeenAt string
 }
 
 type ctxKey string
@@ -307,10 +312,16 @@ func (s *Server) authed(next func(http.ResponseWriter, *http.Request, session)) 
 			writeError(w, http.StatusInternalServerError, "internal_error", "Could not load session.")
 			return
 		}
-		if _, err := s.db.ExecContext(r.Context(),
-			`UPDATE session SET last_seen_at = ? WHERE token_hash = ?`, now(), sess.TokenHash,
-		); err != nil {
-			slog.Warn("touch session", "error", err)
+		lastSeen, parseErr := time.Parse(time.RFC3339, sess.LastSeenAt)
+		if parseErr != nil || time.Since(lastSeen) > sessionTouchInterval {
+			stamp := now()
+			expires := time.Now().UTC().Add(sessionTTL).Format(time.RFC3339)
+			if _, err := s.db.ExecContext(r.Context(),
+				`UPDATE session SET last_seen_at = ?, expires_at = ? WHERE token_hash = ?`,
+				stamp, expires, sess.TokenHash,
+			); err != nil {
+				slog.Warn("touch session", "error", err)
+			}
 		}
 		next(w, r, sess)
 	})
@@ -320,10 +331,11 @@ func (s *Server) sessionFromToken(ctx context.Context, token string) (session, e
 	var sess session
 	err := s.db.QueryRowContext(ctx,
 		`SELECT token_hash, role, COALESCE(teacher_id,0), COALESCE(student_id,0),
-		        COALESCE(class_id,0), COALESCE(seat_no,0), machine_label
-		   FROM session WHERE token_hash = ?`, hashToken(token),
+		        COALESCE(class_id,0), COALESCE(seat_no,0), machine_label, COALESCE(last_seen_at,'')
+		   FROM session WHERE token_hash = ? AND (expires_at IS NULL OR expires_at > ?)`,
+		hashToken(token), now(),
 	).Scan(&sess.TokenHash, &sess.Role, &sess.TeacherID, &sess.StudentID,
-		&sess.ClassID, &sess.SeatNo, &sess.Machine)
+		&sess.ClassID, &sess.SeatNo, &sess.Machine, &sess.LastSeenAt)
 	return sess, err
 }
 

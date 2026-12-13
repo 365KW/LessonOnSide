@@ -47,7 +47,7 @@ func TestMigrationsRunOnce(t *testing.T) {
 	if err := second.QueryRow(`SELECT COUNT(*) FROM student WHERE name = 'Student 60'`).Scan(&stale); err != nil {
 		t.Fatal(err)
 	}
-	if name != "Teacher" || topic != "" || version != 2 || stale != 0 {
+	if name != "Teacher" || topic != "" || version != 3 || stale != 0 {
 		t.Fatalf("migrated = %q / %q / v%d / placeholders %d", name, topic, version, stale)
 	}
 	if _, err := second.Exec(`UPDATE teacher SET display_name = 'Custom'`); err != nil {

@@ -190,7 +190,8 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		case <-heartbeat.C:
 			var alive int
 			if err := s.db.QueryRowContext(r.Context(),
-				`SELECT 1 FROM session WHERE token_hash = ?`, sess.TokenHash).Scan(&alive); err != nil {
+				`SELECT 1 FROM session WHERE token_hash = ? AND (expires_at IS NULL OR expires_at > ?)`,
+				sess.TokenHash, now()).Scan(&alive); err != nil {
 				return
 			}
 			fmt.Fprint(w, ": ping\n\n")

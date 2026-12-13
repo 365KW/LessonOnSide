@@ -1,15 +1,37 @@
-.homework-student-page{display:flex;flex-direction:column;gap:16px}
-.homework-student-list{display:flex;flex-direction:column;gap:10px}
-.homework-student-item{border:1.5px solid #ddd;border-radius:6px;padding:12px;display:flex;flex-direction:column;gap:10px}
-.homework-student-head{display:flex;justify-content:space-between;gap:10px;align-items:flex-start;flex-wrap:wrap}
-.homework-student-head strong{font-size:15px}
+.homework-student-page{gap:0}
+.homework-student-body{display:flex;flex-direction:column;gap:18px;padding-top:18px}
+.homework-invites-panel{min-height:260px}
+.homework-student-list{display:flex;flex-direction:column;gap:12px}
+.homework-student-item{border:1.5px solid var(--line);border-radius:8px;padding:14px;display:flex;flex-direction:column;gap:12px;background:#fff}
+.homework-student-head{display:flex;justify-content:space-between;gap:12px;align-items:flex-start;flex-wrap:wrap}
+.homework-invite-title{display:flex;flex-direction:column;gap:3px;min-width:0}
+.homework-invite-title strong{font-size:15px;line-height:1.35}
+.homework-invite-title .muted{font-size:11px}
 .homework-student-tags{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .homework-student-tags .ant-tag{margin:0}
-.homework-current-file{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.homework-current-file{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding-top:2px}
 .homework-current-file .attachment-card{margin-top:0;max-width:100%}
-.homework-upload{display:inline-flex;align-items:center;gap:8px;border:1.5px dashed var(--line);border-radius:6px;padding:7px 11px;font-size:12px;font-weight:600;cursor:pointer;align-self:flex-start;max-width:100%}
-.homework-upload:hover{background:var(--soft)}
-.homework-upload input{max-width:100%;font-size:11px}
+
+.homework-pending{border:1.5px dashed var(--line);border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:10px;background:var(--soft)}
+.homework-pending-file{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;min-width:0}
+.homework-pending-file strong{font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+.homework-pending-actions{display:flex;gap:8px;flex-wrap:wrap}
+
+.homework-records-panel{margin-top:2px}
+.homework-record-list{display:flex;flex-direction:column}
+.homework-record-row{display:grid;grid-template-columns:minmax(120px,1fr) minmax(0,2fr) auto;gap:12px;align-items:center;padding:10px 0;border-bottom:1px solid #f0f0f0}
+.homework-record-row:last-child{border-bottom:0}
+.homework-record-title{font-weight:600;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.homework-record-row .attachment-card{margin-top:0;max-width:100%}
+
+.homework-dropzone{display:flex;align-items:center;justify-content:center;gap:10px;border:2px dashed var(--line);border-radius:8px;padding:16px;font-size:12px;font-weight:600;cursor:pointer;background:#fff;transition:background .15s ease}
+.homework-dropzone:hover{background:var(--soft)}
+.homework-dropzone .anticon{font-size:17px}
+.homework-dropzone input{display:none}
+
 @media (max-width:640px){
   .homework-student-head{flex-direction:column}
+  .homework-student-body{padding-top:14px}
+  .homework-invites-panel{min-height:0}
+  .homework-record-row{grid-template-columns:1fr;gap:6px}
 }

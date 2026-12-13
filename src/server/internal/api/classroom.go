@@ -102,6 +102,35 @@ func (s *Server) writeStringSetting(ctx context.Context, key, value string) erro
 	return err
 }
 
+func (s *Server) readSettings(ctx context.Context) map[string]string {
+	rows, err := s.db.QueryContext(ctx, `SELECT key, value FROM app_setting`)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	settings := make(map[string]string, 8)
+	for rows.Next() {
+		var key, value string
+		if err := rows.Scan(&key, &value); err != nil {
+			continue
+		}
+		settings[key] = value
+	}
+	return settings
+}
+
+func settingInt(settings map[string]string, key string, fallback, min, max int) int {
+	raw, ok := settings[key]
+	if !ok {
+		return fallback
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < min || n > max {
+		return fallback
+	}
+	return n
+}
+
 func (s *Server) readSeatCount(ctx context.Context) int {
 	n := s.readSeatRows(ctx) * s.readSeatColumns(ctx)
 	if n < 1 || n > 60 {
@@ -148,10 +177,14 @@ func (s *Server) readClassroom(ctx context.Context) (classroomState, error) {
 			 VALUES (1, ?, '', 0, ?)`, st.Class.ID, st.UpdatedAt,
 		)
 	}
-	st.SeatCount = s.readSeatCount(ctx)
-	st.SeatColumns = s.readSeatColumns(ctx)
-	st.SeatRows = s.readSeatRows(ctx)
-	st.LessonStartedAt = s.readStringSetting(ctx, "lesson_started_at")
+	settings := s.readSettings(ctx)
+	st.SeatColumns = settingInt(settings, "seat_columns", 10, 1, 20)
+	st.SeatRows = settingInt(settings, "seat_rows", 6, 1, 30)
+	st.SeatCount = st.SeatRows * st.SeatColumns
+	if st.SeatCount < 1 || st.SeatCount > 60 {
+		st.SeatCount = 60
+	}
+	st.LessonStartedAt = settings["lesson_started_at"]
 	return st, err
 }
 
@@ -277,8 +310,9 @@ func (s *Server) listPresence(ctx context.Context, classID int64) ([]presenceInf
 		   JOIN class c ON c.id = se.class_id
 		   LEFT JOIN machine m ON m.seat_no = se.seat_no
 		  WHERE se.role = 'student' AND se.class_id = ?
+		    AND (se.expires_at IS NULL OR se.expires_at > ?)
 		  ORDER BY se.seat_no`,
-		classID,
+		classID, now(),
 	)
 	if err != nil {
 		return nil, err

@@ -246,6 +246,11 @@ func (s *Server) handleQuizzes(w http.ResponseWriter, r *http.Request, sess sess
 		}
 		list = append(list, item)
 	}
+	if err := rows.Err(); err != nil {
+		slog.Error("iterate quizzes", "error", err)
+		writeError(w, http.StatusInternalServerError, "internal_error", "Could not load testing.")
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"quizzes": list})
 }
 
@@ -619,6 +624,11 @@ func (s *Server) listStudentQuizzes(w http.ResponseWriter, r *http.Request, sess
 			item["score"] = score.Int64
 		}
 		list = append(list, item)
+	}
+	if err := rows.Err(); err != nil {
+		slog.Error("iterate quizzes", "error", err)
+		writeError(w, http.StatusInternalServerError, "internal_error", "Could not load testing.")
+		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"quizzes": list})
 }

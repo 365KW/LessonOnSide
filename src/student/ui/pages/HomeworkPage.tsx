@@ -1,21 +1,24 @@
-import { App as AntApp, Empty, Spin, Tag } from 'antd';
+import { UploadOutlined } from '@ant-design/icons';
+import { App as AntApp, Button, Empty, Spin, Tag } from 'antd';
 import { useCallback, useEffect, useState } from 'react';
 import AttachmentCard from '../../../shared/AttachmentCard';
 import { apiMessage } from '../../../shared/errors';
-import { downloadBlob, formatTime } from '../../../shared/format';
+import { downloadBlob, formatFileSize, formatTime } from '../../../shared/format';
 import { useI18n } from '../../../shared/i18n';
 import type { HomeworkSubmissionInfo, StudentHomeworkItem } from '../../../shared/types';
 import { API } from '../api';
 import { useLosRefresh } from '../events';
 
+type PendingUpload = { id: number; file: File };
+
 export default function HomeworkPage() {
   const { t } = useI18n();
   const { message } = AntApp.useApp();
   const [list, setList] = useState<StudentHomeworkItem[]>([]);
-  const [free, setFree] = useState<HomeworkSubmissionInfo | null>(null);
   const [defaultMax, setDefaultMax] = useState(10);
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(0);
+  const [pending, setPending] = useState<PendingUpload | null>(null);
   const [note, setNote] = useState('');
 
   const load = useCallback(async () => {
@@ -23,7 +26,6 @@ export default function HomeworkPage() {
     try {
       const data = await API.homework();
       setList(Array.isArray(data.homework) ? data.homework : []);
-      setFree(data.freeSubmission || null);
       setDefaultMax(Number(data.defaultMaxSizeMb) || 10);
       setNote('');
     } catch (err) {
@@ -38,16 +40,21 @@ export default function HomeworkPage() {
     if (type === 'homework.updated') load();
   }, [load]));
 
-  async function upload(id: number, file: File, maxMB: number, freeSubmit = false) {
+  function pick(id: number, file: File, maxMB: number) {
     if (file.size > maxMB * 1024 * 1024) {
       message.error(t('ui.student.homework.tooLarge', maxMB));
       return;
     }
-    setUploading(freeSubmit ? -1 : id);
+    setPending({ id, file });
+  }
+
+  async function confirmSubmit() {
+    if (!pending) return;
+    setUploading(pending.id);
     try {
-      if (freeSubmit) await API.submitFreeHomework(file);
-      else await API.submitHomework(id, file);
+      await API.submitHomework(pending.id, pending.file);
       message.success(t('ui.student.homework.uploaded'));
+      setPending(null);
       await load();
     } catch (err) {
       setNote(apiMessage(err, t, API.base()));
@@ -66,7 +73,8 @@ export default function HomeworkPage() {
 
   function fileInput(onFile: (file: File) => void, key: string) {
     return (
-      <label className="homework-upload" key={key}>
+      <label className="homework-dropzone" key={key}>
+        <UploadOutlined />
         <span>{t('ui.student.homework.upload')}</span>
         <input
           type="file"
@@ -80,22 +88,44 @@ export default function HomeworkPage() {
     );
   }
 
+  function pendingBox(active: boolean) {
+    if (!active || !pending) return null;
+    return (
+      <div className="homework-pending">
+        <div className="homework-pending-file">
+          <span>{t('ui.student.homework.pending')}</span>
+          <strong>{pending.file.name}</strong>
+          <span className="muted">{formatFileSize(pending.file.size)}</span>
+        </div>
+        <div className="homework-pending-actions">
+          <Button size="small" type="primary" onClick={confirmSubmit}>{t('ui.student.homework.confirmSubmit')}</Button>
+          <Button size="small" onClick={() => setPending(null)}>{t('ui.common.cancel')}</Button>
+        </div>
+      </div>
+    );
+  }
+
+  const records = list
+    .filter((item): item is StudentHomeworkItem & { submission: HomeworkSubmissionInfo } => Boolean(item.submission))
+    .map((item) => ({ key: `hw-${item.id}`, title: item.title, submission: item.submission }));
+
   return (
-    <section className="page active">
+    <section className="page active homework-student-page">
       <header className="page-bar">
         <div className="page-bar-left">
           <h1>{t('ui.common.homework')}</h1>
         </div>
       </header>
 
-      <div className="page-scroll homework-student-page">
+      <div className="homework-student-body">
         {note ? <div className="settings-note">{note}</div> : null}
 
-        <section className="card">
-          <div className="card-head">
+        <section className="panel homework-invites-panel">
+          <div className="panel-head">
             <h2>{t('ui.student.homework.openList')}</h2>
-            <span className="muted">{list.length}</span>
+            <span>{list.length}</span>
           </div>
+
           {loading ? <Spin /> : list.length ? (
             <div className="homework-student-list">
               {list.map((item) => {
@@ -103,17 +133,20 @@ export default function HomeworkPage() {
                 return (
                   <article className="homework-student-item" key={item.id}>
                     <div className="homework-student-head">
-                      <strong>{item.title}</strong>
+                      <div className="homework-invite-title">
+                        <strong>{item.title}</strong>
+                        <span className="muted">{formatTime(item.createdAt)}</span>
+                      </div>
                       <div className="homework-student-tags">
                         <Tag {...(item.status === 'open' ? { color: 'green' } : {})}>
                           {t(item.status === 'open' ? 'ui.teacher.homework.statusOpen' : 'ui.student.homework.closed')}
                         </Tag>
-                        <span className="muted">{t('ui.student.homework.maxSize', item.maxSizeMb)}</span>
+                        {submission ? <Tag color="green">{t('ui.teacher.homework.submitted')}</Tag> : null}
                       </div>
                     </div>
+
                     {submission ? (
                       <div className="homework-current-file">
-                        <span className="muted">{t('ui.student.homework.currentFile')}</span>
                         <AttachmentCard
                           name={submission.filename}
                           size={submission.size}
@@ -122,42 +155,44 @@ export default function HomeworkPage() {
                         />
                         <span className="muted">{formatTime(submission.submittedAt)}</span>
                       </div>
-                    ) : (
-                      <span className="muted">{t('ui.student.homework.noFile')}</span>
-                    )}
+                    ) : null}
+
                     {item.status === 'open' ? (
                       uploading === item.id
                         ? <Spin size="small" />
-                        : fileInput((file) => upload(item.id, file, item.maxSizeMb ?? defaultMax), `hw-${item.id}`)
+                        : pendingBox(pending?.id === item.id)
+                          || fileInput((file) => pick(item.id, file, defaultMax), `hw-${item.id}`)
                     ) : null}
                   </article>
                 );
               })}
             </div>
-          ) : <Empty description={t('ui.student.homework.empty')} />}
+          ) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('ui.student.homework.empty')} />}
         </section>
 
-        <section className="card">
-          <div className="card-head">
-            <h2>{t('ui.student.homework.free')}</h2>
-            <span className="muted">{t('ui.student.homework.maxSize', defaultMax)}</span>
+        <section className="panel homework-records-panel">
+          <div className="panel-head">
+            <h2>{t('ui.student.homework.records')}</h2>
+            <span>{records.length}</span>
           </div>
-          <p className="hint">{t('ui.student.homework.freeHint')}</p>
-          {free ? (
-            <div className="homework-current-file">
-              <span className="muted">{t('ui.student.homework.currentFile')}</span>
-              <AttachmentCard
-                name={free.filename}
-                size={free.size}
-                mime={free.mime}
-                onClick={() => download(free.id, free.filename)}
-              />
-              <span className="muted">{formatTime(free.submittedAt)}</span>
+
+          {records.length ? (
+            <div className="homework-record-list">
+              {records.map((record) => (
+                <div className="homework-record-row" key={record.key}>
+                  <span className="homework-record-title">{record.title}</span>
+                  <AttachmentCard
+                    compact
+                    name={record.submission.filename}
+                    size={record.submission.size}
+                    mime={record.submission.mime}
+                    onClick={() => download(record.submission.id, record.submission.filename)}
+                  />
+                  <span className="muted">{formatTime(record.submission.submittedAt)}</span>
+                </div>
+              ))}
             </div>
-          ) : <span className="muted">{t('ui.student.homework.noFile')}</span>}
-          {uploading === -1
-            ? <Spin size="small" />
-            : fileInput((file) => upload(0, file, defaultMax, true), 'free')}
+          ) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('ui.student.homework.noRecords')} />}
         </section>
       </div>
     </section>

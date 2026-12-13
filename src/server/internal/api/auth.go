@@ -10,6 +10,8 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
+	"time"
 
 	"lessononside/losd/internal/auth"
 )
@@ -87,13 +89,18 @@ func (s *Server) loginTeacher(w http.ResponseWriter, r *http.Request, req loginR
 		`SELECT id, display_name, password_hash, disabled FROM teacher WHERE lower(username) = lower(?)`,
 		username,
 	).Scan(&id, &displayName, &hash, &disabled)
-	if errors.Is(err, sql.ErrNoRows) || (err == nil && !verifyPassword(req.Password, hash)) {
+	if errors.Is(err, sql.ErrNoRows) {
+		dummyVerify(req.Password)
 		writeError(w, http.StatusUnauthorized, "invalid_credentials", "Wrong username or password.")
 		return
 	}
 	if err != nil {
 		slog.Error("teacher login", "error", err)
 		writeError(w, http.StatusInternalServerError, "internal_error", "Could not sign in.")
+		return
+	}
+	if !verifyPassword(req.Password, hash) {
+		writeError(w, http.StatusUnauthorized, "invalid_credentials", "Wrong username or password.")
 		return
 	}
 	if disabled {
@@ -162,6 +169,7 @@ func (s *Server) loginStudent(w http.ResponseWriter, r *http.Request, req loginR
 		state.Class.ID, studentName,
 	).Scan(&studentID, &password, &studentSeat)
 	if errors.Is(err, sql.ErrNoRows) {
+		dummyVerify(req.Password)
 		writeError(w, http.StatusUnauthorized, "invalid_credentials", "Student is not in the current class. Ask the teacher to switch the class.")
 		return
 	}
@@ -195,8 +203,9 @@ func (s *Server) loginStudent(w http.ResponseWriter, r *http.Request, req loginR
 		   JOIN student st ON st.id = se.student_id
 		  WHERE se.role = 'student' AND se.class_id = ? AND se.seat_no = ?
 		    AND se.student_id <> ?
+		    AND (se.expires_at IS NULL OR se.expires_at > ?)
 		  LIMIT 1`,
-		state.Class.ID, machine.Seat, studentID,
+		state.Class.ID, machine.Seat, studentID, now(),
 	).Scan(&occupiedBy)
 	if err == nil {
 		writeError(w, http.StatusConflict, "seat_occupied",
@@ -392,11 +401,12 @@ func (s *Server) createSession(ctx context.Context, sess session, createdAt ...s
 	if len(createdAt) > 0 && createdAt[0] != "" {
 		stamp = createdAt[0]
 	}
+	expires := time.Now().UTC().Add(sessionTTL).Format(time.RFC3339)
 	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO session(token_hash, role, teacher_id, student_id, class_id, seat_no, machine_label, created_at, last_seen_at)
-		 VALUES (?, ?, NULLIF(?, 0), NULLIF(?, 0), NULLIF(?, 0), NULLIF(?, 0), ?, ?, ?)`,
+		`INSERT INTO session(token_hash, role, teacher_id, student_id, class_id, seat_no, machine_label, created_at, last_seen_at, expires_at)
+		 VALUES (?, ?, NULLIF(?, 0), NULLIF(?, 0), NULLIF(?, 0), NULLIF(?, 0), ?, ?, ?, ?)`,
 		sess.TokenHash, sess.Role, sess.TeacherID, sess.StudentID, sess.ClassID, sess.SeatNo,
-		sess.Machine, stamp, stamp,
+		sess.Machine, stamp, stamp, expires,
 	)
 	return err
 }
@@ -416,4 +426,16 @@ func hashToken(token string) string {
 
 func verifyPassword(password, hash string) bool {
 	return auth.VerifyPassword(password, hash)
+}
+
+var (
+	dummyPasswordOnce sync.Once
+	dummyPasswordHash string
+)
+
+func dummyVerify(password string) {
+	dummyPasswordOnce.Do(func() {
+		dummyPasswordHash, _ = auth.HashPassword("lessononside-dummy-password")
+	})
+	verifyPassword(password, dummyPasswordHash)
 }

@@ -15,6 +15,7 @@ export default function GuidePage() {
   const { message } = AntApp.useApp();
   const navigate = useNavigate();
   const markTask = useStudentStore((s) => s.markTask);
+  const pushEvent = useStudentStore((s) => s.pushEvent);
   const [assignments, setAssignments] = useState<GuideAssignmentSummary[]>([]);
   const [activeId, setActiveId] = useState(0);
   const [detail, setDetail] = useState<GuideAssignmentDetail | null>(null);
@@ -91,6 +92,7 @@ export default function GuidePage() {
     try {
       await API.guideSubmit(activeId);
       markTask('guide');
+      pushEvent('guide', t('ui.student.home.guideDone'));
       setDetail(await API.guideAssignment(activeId));
       setNote(t('ui.common.submittedDone'));
     } catch (err) {
@@ -110,13 +112,32 @@ export default function GuidePage() {
       );
     }
     if (kind === 'fill') {
+      const prompt = String(block.prompt || '');
+      const parts = prompt.split(/(_{3,}|\{\d+\})/);
+      const hasBlank = parts.length > 1;
+      let blankRendered = false;
       return (
         <section className="guide-block" key={key}>
           <h3>{block.title || ''}</h3>
-          <p>{block.prompt || ''}</p>
+          {hasBlank ? (
+            <p className="guide-fill-sentence">
+              {parts.map((part, partIndex) => {
+                if (/^(_{3,}|\{\d+\})$/.test(part)) {
+                  if (blankRendered) return <span className="guide-blank-filled" key={partIndex}>______</span>;
+                  blankRendered = true;
+                  return current
+                    ? <Input key={partIndex} className="guide-blank-input" value={fill} onChange={(event) => setFill(event.target.value)} onPressEnter={() => answer(fill)} />
+                    : <span className="guide-blank-filled" key={partIndex}>______</span>;
+                }
+                return <span key={partIndex}>{part}</span>;
+              })}
+            </p>
+          ) : (
+            <p>{prompt}</p>
+          )}
           {current ? (
             <div className="settings-control">
-              <Input value={fill} onChange={(event) => setFill(event.target.value)} />
+              {!hasBlank ? <Input value={fill} onChange={(event) => setFill(event.target.value)} /> : null}
               <Button onClick={() => answer(fill)}>{t('ui.student.testing.check')}</Button>
             </div>
           ) : <p className="hint">{t('ui.student.testing.answered')}</p>}
@@ -152,7 +173,7 @@ export default function GuidePage() {
         <div className="ws-left">
           <button className="ws-icon" type="button" onClick={() => navigate('/home')} aria-label={t('ui.common.back')}>←</button>
           <strong>{t('ui.common.guide')}</strong>
-          {detail ? <span className="ws-meta">{t('ui.student.guide.progress', Math.min(Number(detail.blockIndex || 0) + 1, Number(detail.blockCount || 1)), Number(detail.blockCount || 1))}</span> : null}
+          {detail ? <span className="ws-meta">{t('ui.student.guide.progress', Math.min(Number(detail.blockIndex || 0) + 1, Number(detail.blockCount || detail.blocks.length || 1)), Number(detail.blockCount || detail.blocks.length || 1))}</span> : null}
         </div>
         <div className="ws-right">
           <button className="ws-icon" type="button" onClick={refresh} disabled={refreshing} title={t('ui.common.refresh')} aria-label={t('ui.common.refresh')}>
