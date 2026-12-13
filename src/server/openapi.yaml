@@ -2,6 +2,10 @@ openapi: 3.0.3
 info:
   title: losd classroom daemon API
   version: 0.1.0
+  description: |
+    Core HTTP surface. The router in internal/api/server.go is the
+    authoritative list of routes; messaging, content, typing and quick
+    response endpoints are documented there rather than in this file.
 servers:
   - url: http://127.0.0.1:8787
 tags:

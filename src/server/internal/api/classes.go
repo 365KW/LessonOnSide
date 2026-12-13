@@ -45,6 +45,11 @@ func (s *Server) handleCreateClass(w http.ResponseWriter, r *http.Request, sess 
 		writeError(w, http.StatusConflict, "class_exists", "A class with that name already exists.")
 		return
 	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		slog.Error("check class name", "error", err)
+		writeError(w, http.StatusInternalServerError, "internal_error", "Could not create the class.")
+		return
+	}
 
 	result, err := s.db.ExecContext(r.Context(),
 		`INSERT INTO class(grade, name, room, created_at) VALUES (?, ?, ?, ?)`,
@@ -108,6 +113,11 @@ func (s *Server) handleUpdateClass(w http.ResponseWriter, r *http.Request, sess 
 		).Scan(&other)
 		if err == nil {
 			writeError(w, http.StatusConflict, "class_exists", "A class with that name already exists.")
+			return
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			slog.Error("check class name", "error", err)
+			writeError(w, http.StatusInternalServerError, "internal_error", "Could not update the class.")
 			return
 		}
 		current.Name = name

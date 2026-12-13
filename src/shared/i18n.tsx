@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import LOS_I18N, { type MessageKey } from '../locales/i18n';
 
 export type Lang = 'en' | 'zh-CN';
@@ -6,11 +6,6 @@ export type Lang = 'en' | 'zh-CN';
 const LANG_KEY = 'los-lang';
 const MESSAGES = LOS_I18N.messages as Record<string, Record<string, string>>;
 const EN = MESSAGES.en || {};
-const REVERSE: Record<string, string> = {};
-Object.keys(EN).forEach((key) => {
-  const value = EN[key];
-  if (typeof value === 'string' && value) REVERSE[value] = key;
-});
 
 export function readLang(): Lang {
   try {
@@ -22,14 +17,7 @@ export function readLang(): Lang {
 
 export function translate(lang: Lang, key: string): string {
   const dict = MESSAGES[lang] || EN;
-  if (dict[key]) return dict[key];
-  if (EN[key]) return EN[key];
-  const reverse = REVERSE[key];
-  if (reverse) {
-    const hit = (MESSAGES[lang] && MESSAGES[lang][reverse]) || EN[reverse];
-    if (hit) return hit;
-  }
-  return key;
+  return dict[key] || EN[key] || key;
 }
 
 export type Translate = (key: MessageKey | (string & {}), ...args: unknown[]) => string;
@@ -44,6 +32,10 @@ const I18nContext = createContext<I18nValue | null>(null);
 
 export function I18nProvider({ children }: { children: ReactNode }) {
   const [lang, setLangState] = useState<Lang>(() => readLang());
+
+  useEffect(() => {
+    document.documentElement.lang = lang;
+  }, [lang]);
 
   const setLang = useCallback((next: Lang) => {
     setLangState(next);

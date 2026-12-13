@@ -1,6 +1,7 @@
-import { App as AntApp, Button, Modal, Select, Tooltip } from 'antd';
-import { useEffect, useState } from 'react';
+import { App as AntApp, Button, Input, Modal, Select, Tooltip } from 'antd';
+import { useCallback, useEffect, useState } from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
+import { apiMessage } from '../../../shared/errors';
 import {
   BookIcon,
   BoltIcon,
@@ -15,7 +16,7 @@ import {
 } from '../../../shared/icons';
 import { useI18n } from '../../../shared/i18n';
 import { API } from '../api';
-import { useTeacherEvents } from '../events';
+import { useLosRefresh, useTeacherEvents } from '../events';
 import { useTeacherStore } from '../store';
 
 function formatElapsed(ms: number) {
@@ -44,7 +45,7 @@ const NAV_ITEMS = [
   { to: '/guides', key: 'Guides', icon: <BookIcon /> },
   { to: '/testing', key: 'Testing', icon: <ClipboardIcon /> },
   { to: '/typing', key: 'Typing', icon: <KeyboardIcon /> },
-  { to: '/interactions', key: 'Quick response', icon: <BoltIcon /> },
+  { to: '/quick-response', key: 'Quick response', icon: <BoltIcon /> },
   { to: '/messages', key: 'Messages', icon: <ChatIcon />, dot: 'messages' }
 ];
 
@@ -61,7 +62,19 @@ export default function AppLayout() {
   const reset = useTeacherStore((s) => s.reset);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [passwordNote, setPasswordNote] = useState('');
   const connected = useTeacherEvents(true);
+  const refreshThreads = useCallback(() => {
+    API.messageThreads()
+      .then((data: any) => useTeacherStore.setState({ messageThreads: Array.isArray(data.threads) ? data.threads : [] }))
+      .catch(() => {});
+  }, []);
+  useEffect(() => { refreshThreads(); }, [refreshThreads]);
+  useLosRefresh(useCallback((type: string) => {
+    if (type === 'message.new' || type === 'mute.updated') refreshThreads();
+  }, [refreshThreads]));
   const now = useNow(lessonActive);
   const started = lessonStartedAt ? Date.parse(lessonStartedAt) : NaN;
   const timer = lessonActive && !Number.isNaN(started) ? formatElapsed(now - started) : '';
@@ -78,6 +91,18 @@ export default function AppLayout() {
       message.error(err.message || String(err));
     } finally {
       setRefreshing(false);
+    }
+  }
+
+  async function changePassword() {
+    setPasswordNote('');
+    try {
+      await API.changePassword(currentPassword, newPassword);
+      setCurrentPassword('');
+      setNewPassword('');
+      setPasswordNote(t('Password changed.'));
+    } catch (err: any) {
+      setPasswordNote(apiMessage(err, t, API.base()));
     }
   }
 
@@ -161,6 +186,15 @@ export default function AppLayout() {
             style={{ width: 160 }}
           />
         </div>
+        <div className="settings-row">
+          <div><strong>{t('Teacher password')}</strong><p>{t('The default password is public. Change it once.')}</p></div>
+          <div className="settings-control">
+            <Input.Password value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} placeholder={t('Current password')} style={{ width: 170 }} />
+            <Input.Password value={newPassword} onChange={(event) => setNewPassword(event.target.value)} placeholder={t('New password')} style={{ width: 170 }} />
+            <Button onClick={changePassword} disabled={!currentPassword || !newPassword}>{t('Change')}</Button>
+          </div>
+        </div>
+        <div className="settings-note">{passwordNote}</div>
       </Modal>
     </div>
   );

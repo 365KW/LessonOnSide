@@ -344,10 +344,15 @@ func (s *Server) handleQuickAnswer(w http.ResponseWriter, r *http.Request, sess 
 		return
 	}
 	var existing int
-	if err := s.db.QueryRowContext(r.Context(),
+	err = s.db.QueryRowContext(r.Context(),
 		`SELECT option_index FROM quick_answer WHERE response_id = ? AND student_id = ?`,
-		id, sess.StudentID).Scan(&existing); err == nil {
+		id, sess.StudentID).Scan(&existing)
+	if err == nil {
 		writeError(w, http.StatusConflict, "already_answered", "Your answer is already locked.")
+		return
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusInternalServerError, "internal_error", "Could not answer.")
 		return
 	}
 	stamp := now()
@@ -378,6 +383,15 @@ func (s *Server) handleQuickEnd(w http.ResponseWriter, r *http.Request, sess ses
 	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", "Could not end the quick response.")
+		return
+	}
+	state, err := s.readClassroom(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "Could not read the classroom.")
+		return
+	}
+	if row.ClassID != state.Class.ID {
+		writeError(w, http.StatusNotFound, "response_not_found", "Quick response not found.")
 		return
 	}
 	s.finishQuickResponse(r.Context(), id)

@@ -1,4 +1,4 @@
-import { App as AntApp, Button, Input, Modal, Select, Switch } from 'antd';
+import { App as AntApp, Button, Input, Modal, Select } from 'antd';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useI18n } from '../../../shared/i18n';
@@ -12,10 +12,9 @@ export default function SettingsModal({ open, onClose }: { open: boolean; onClos
   const navigate = useNavigate();
   const teacherIp = useStudentStore((s) => s.teacherIp);
   const setTeacherIp = useStudentStore((s) => s.setTeacherIp);
-  const proxy = useStudentStore((s) => s.proxy);
-  const setProxy = useStudentStore((s) => s.setProxy);
   const reset = useStudentStore((s) => s.reset);
   const [address, setAddress] = useState(teacherIp);
+  const [validated, setValidated] = useState('');
   const [connState, setConnState] = useState(t('Not checked'));
   const [note, setNote] = useState('');
   const [testing, setTesting] = useState(false);
@@ -38,13 +37,13 @@ export default function SettingsModal({ open, onClose }: { open: boolean; onClos
       if (!res.ok) throw new Error('HTTP ' + res.status);
       const data = await res.json();
       if (data.service !== 'losd') throw new Error('Not losd');
-      setTeacherIp(address);
+      setValidated(address.trim());
       setConnState(t('Connected'));
-      setNote(t('ui.system.connected_detail', base, Math.round(performance.now() - started), data.version || ''));
+      setNote(t('Connected · {0} · {1} ms · v{2}', base, Math.round(performance.now() - started), data.version || ''));
       message.success(t('Connected'));
     } catch (_) {
       setConnState(t('Disconnected'));
-      setNote(t('ui.system.unreachable', base));
+      setNote(t('Cannot reach {0}.', base));
     } finally {
       clearTimeout(timer);
       setTesting(false);
@@ -73,17 +72,16 @@ export default function SettingsModal({ open, onClose }: { open: boolean; onClos
   }
 
   async function done() {
-    if (API.token && getSessionBase() && API.base() !== getSessionBase()) {
-      onClose();
-      const request = API.logout();
-      API.clear();
-      setSessionBase('');
-      reset();
-      navigate('/login', { replace: true });
-      try { await request; } catch (_) {}
-      return;
-    }
+    if (validated && validated !== teacherIp) setTeacherIp(validated);
+    const changed = Boolean(API.token && getSessionBase() && API.base() !== getSessionBase());
     onClose();
+    if (!changed) return;
+    const request = API.logout();
+    API.clear();
+    setSessionBase('');
+    reset();
+    navigate('/login', { replace: true });
+    try { await request; } catch (_) {}
   }
 
   return (
@@ -105,18 +103,10 @@ export default function SettingsModal({ open, onClose }: { open: boolean; onClos
           <span className="settings-value">{connState}</span>
         </div>
         <div className="settings-row">
-          <div><strong>{t('Network proxy')}</strong><p>{t('Enable when the intranet requires a proxy.')}</p></div>
-          <Switch checked={proxy.enabled} onChange={(checked) => setProxy({ enabled: checked })} />
-        </div>
-        <div className="settings-row">
-          <div><strong>{t('Proxy address')}</strong><p>{t('HTTP proxy, e.g. 127.0.0.1:7890.')}</p></div>
-          <Input disabled={!proxy.enabled} value={proxy.address} onChange={(event) => setProxy({ address: event.target.value })} placeholder={t('Proxy address')} style={{ maxWidth: 220 }} />
-        </div>
-        <div className="settings-row">
           <div><strong>{t('Teacher address')}</strong><p>{t('Address of the teacher computer. Applied only after it answers as losd.')}</p></div>
           <div className="settings-control">
-            <Input value={address} onChange={(event) => { setAddress(event.target.value); setConnState(t('Not checked')); }} placeholder="192.168.x.x:8787" style={{ maxWidth: 200 }} />
-            <Button loading={testing} onClick={testConnection}>{t('Apply')}</Button>
+            <Input value={address} onChange={(event) => { setAddress(event.target.value); setValidated(''); setConnState(t('Not checked')); }} placeholder="192.168.x.x:8787" style={{ maxWidth: 200 }} />
+            <Button loading={testing} onClick={testConnection}>{t('Test')}</Button>
           </div>
         </div>
         <div className="settings-note">{note}</div>

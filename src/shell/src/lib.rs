@@ -24,11 +24,20 @@ impl Daemon {
 }
 
 pub fn spawn(app: &AppHandle) -> Option<Child> {
+    if std::env::var("LOSD_URL")
+        .map(|value| !value.trim().is_empty())
+        .unwrap_or(false)
+    {
+        return None;
+    }
     let binary = find_binary()?;
     let data_dir = app.path().app_data_dir().ok()?;
     std::fs::create_dir_all(&data_dir).ok()?;
 
-    let addr = "0.0.0.0:8787".to_string();
+    let addr = std::env::var("LOSD_ADDR")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| "0.0.0.0:8787".to_string());
     if daemon_listening(&addr) {
         println!("[shell] daemon already listening on {addr}; not starting another one");
         return None;
@@ -54,13 +63,40 @@ pub fn spawn(app: &AppHandle) -> Option<Child> {
         .ok()
 }
 
+fn connect_addr(addr: &str) -> String {
+    match addr.trim().rsplit_once(':') {
+        Some(("", port)) | Some(("0.0.0.0", port)) | Some(("[::]", port)) => {
+            format!("127.0.0.1:{port}")
+        }
+        _ => addr.trim().to_string(),
+    }
+}
+
+fn daemon_base() -> String {
+    if let Ok(value) = std::env::var("LOSD_URL") {
+        let value = value.trim().trim_end_matches('/');
+        if !value.is_empty() {
+            return if value.starts_with("http://") || value.starts_with("https://") {
+                value.to_string()
+            } else {
+                format!("http://{value}")
+            };
+        }
+    }
+    let addr = std::env::var("LOSD_ADDR")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| "0.0.0.0:8787".to_string());
+    format!("http://{}", connect_addr(addr.trim()))
+}
+
+#[tauri::command]
+fn daemon_url() -> String {
+    daemon_base()
+}
+
 fn daemon_listening(addr: &str) -> bool {
-    let probe = match addr.rsplit_once(':') {
-        Some(("0.0.0.0", port)) => format!("127.0.0.1:{port}"),
-        Some(("[::]", port)) => format!("127.0.0.1:{port}"),
-        _ => addr.to_string(),
-    };
-    probe
+    connect_addr(addr)
         .to_socket_addrs()
         .ok()
         .and_then(|mut addrs| addrs.next())
@@ -128,6 +164,7 @@ pub fn run(context: tauri::Context<tauri::Wry>, spawn_sidecar: bool) -> tauri::R
     let app = tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             device::device_fingerprint,
+            daemon_url,
             open_software_info
         ])
         .setup(move |app| {

@@ -20,6 +20,7 @@ export default function TypingPage() {
   const [done, setDone] = useState(false);
   const [elapsed, setElapsed] = useState(0);
   const [status, setStatus] = useState('');
+  const [submitFailed, setSubmitFailed] = useState(false);
   const [teacherLocked, setTeacherLocked] = useState(false);
   const [activeSession, setActiveSession] = useState(0);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -27,6 +28,7 @@ export default function TypingPage() {
   const startedRef = useRef(false);
   const startRef = useRef(0);
   const accumulatedRef = useRef(0);
+  const activeSessionRef = useRef(0);
 
   const article = articles[key] || { label: '', text: '' };
   const target = article.text;
@@ -55,6 +57,7 @@ export default function TypingPage() {
     setElapsed(0);
     setValue('');
     setDone(false);
+    setSubmitFailed(false);
     setStatus('');
   }, [pause]);
 
@@ -63,10 +66,13 @@ export default function TypingPage() {
       const data = await API.typingCurrent();
       if (data.active) {
         const item = data.article || {};
+        const sessionId = Number(data.session.id) || 0;
+        const sameSession = sessionId !== 0 && sessionId === activeSessionRef.current;
+        activeSessionRef.current = sessionId;
         setArticles({ session: { label: item.title || data.session.title || 'Typing', text: item.body || '' } });
         setKey('session');
-        setActiveSession(Number(data.session.id) || 0);
-        reset();
+        setActiveSession(sessionId);
+        if (!sameSession) reset();
         if (!data.session.allowed) {
           setTeacherLocked(true);
           setStatus('Typing is locked by the teacher.');
@@ -80,6 +86,7 @@ export default function TypingPage() {
         }
         return;
       }
+      activeSessionRef.current = 0;
       setActiveSession(0);
       const library = await API.typingArticles();
       const list = Array.isArray(library.articles) ? library.articles : [];
@@ -120,26 +127,26 @@ export default function TypingPage() {
     return () => window.clearInterval(timer);
   }, [started, done]);
 
+  async function sendResult(nextValue: string): Promise<boolean> {
+    if (!activeSession) return false;
+    setSubmitFailed(false);
+    try {
+      const result = await API.typingResult({ sessionId: activeSession, text: nextValue });
+      setStatus(`Submitted · ${result.wpm} WPM`);
+      return true;
+    } catch (err: any) {
+      setSubmitFailed(true);
+      setStatus(apiMessage(err, t, API.base()));
+      return false;
+    }
+  }
+
   async function complete(nextValue: string) {
     pause();
     setDone(true);
     setStatus('Completed');
-    markTask('typing');
     setElapsed(accumulatedRef.current);
-    if (activeSession) {
-      let totalCorrect = 0;
-      let totalError = 0;
-      for (let index = 0; index < nextValue.length; index++) {
-        if (index < target.length && nextValue[index] === target[index]) totalCorrect++;
-        else totalError++;
-      }
-      try {
-        const result = await API.typingResult({ sessionId: activeSession, correct: totalCorrect, errors: totalError, elapsedMs: Math.max(1, accumulatedRef.current) });
-        setStatus(`Submitted · ${result.wpm} WPM`);
-      } catch (err: any) {
-        setStatus(apiMessage(err, t, API.base()));
-      }
-    }
+    if (await sendResult(nextValue)) markTask('typing');
   }
 
   function onChange(next: string) {
@@ -221,6 +228,7 @@ export default function TypingPage() {
         />
         <div className="typing-status">{status}</div>
         <div className="typing-controls">
+          {submitFailed ? <Button type="primary" onClick={async () => { if (await sendResult(value)) markTask('typing'); }}>{t('Retry')}</Button> : null}
           <Button onClick={() => { reset(); }}>Reset</Button>
         </div>
       </div>

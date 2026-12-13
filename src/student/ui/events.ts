@@ -7,18 +7,20 @@ export function useStudentEvents(enabled: boolean) {
   useEffect(() => {
     if (!enabled || !API.token) return;
     let timer: number | undefined;
+    const pending = new Set<string>();
     const schedule = (type: string) => {
+      pending.add(type);
       window.clearTimeout(timer);
       timer = window.setTimeout(async () => {
+        const types = [...pending];
+        pending.clear();
         try {
           await loadClassroom();
-          window.dispatchEvent(new CustomEvent('los:refresh', { detail: type }));
-        } catch (err: any) {
-          if (err && err.status === 401) window.dispatchEvent(new Event('los:session-expired'));
-        }
+          types.forEach((item) => window.dispatchEvent(new CustomEvent('los:refresh', { detail: item })));
+        } catch (_) {}
       }, 200);
     };
-    const source = new EventSource(`${API.base()}/api/events?since=0&token=${encodeURIComponent(API.token)}`);
+    const source = new EventSource(`${API.base()}/api/events?token=${encodeURIComponent(API.token)}`);
     ['classroom.updated', 'lesson.started', 'lesson.ended'].forEach((type) => source.addEventListener(type, () => schedule(type)));
     ['quick-response.started', 'quick-response.ended'].forEach((type) => source.addEventListener(type, () => schedule(type)));
     ['typing.started', 'typing.updated', 'typing.ended', 'guide.assigned', 'quiz.assigned', 'message.new'].forEach((type) => source.addEventListener(type, () => schedule(type)));
@@ -44,7 +46,7 @@ export function useLosRefresh(handler: (type: string) => void) {
   }, [handler]);
 }
 
-export function useBuzzTicker(active: boolean) {
+export function useQuickResponseTicker(active: boolean) {
   const [, setTick] = useState(0);
   useEffect(() => {
     if (!active) return;

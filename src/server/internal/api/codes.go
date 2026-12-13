@@ -114,6 +114,11 @@ type registerRequest struct {
 }
 
 func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
+	if !s.login.allow("register:" + clientIP(r)) {
+		w.Header().Set("Retry-After", "60")
+		writeError(w, http.StatusTooManyRequests, "too_many_attempts", "Too many attempts. Wait a minute.")
+		return
+	}
 	var req registerRequest
 	if !decodeJSON(w, r, &req) {
 		return
@@ -124,8 +129,8 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "missing_fields", "Code, name and password are required.")
 		return
 	}
-	if len([]rune(req.Password)) < 4 {
-		writeError(w, http.StatusBadRequest, "weak_password", "Password must be at least 4 characters.")
+	if length := len([]rune(req.Password)); length < 4 || length > 200 {
+		writeError(w, http.StatusBadRequest, "weak_password", "Password must be 4 to 200 characters.")
 		return
 	}
 	if len([]rune(name)) > 80 {
@@ -304,6 +309,7 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		slog.Error("registered student snapshot", "error", err)
 	}
+	s.login.reset("register:" + clientIP(r))
 	writeJSON(w, http.StatusOK, loginResponse{
 		Token: token,
 		Role:  "student",

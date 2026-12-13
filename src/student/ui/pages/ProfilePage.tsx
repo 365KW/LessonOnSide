@@ -1,5 +1,5 @@
-import { App as AntApp, Button, Input } from 'antd';
-import { useRef, useState } from 'react';
+import { Button, Input } from 'antd';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { formatTime } from '../../../shared/format';
 import { useI18n } from '../../../shared/i18n';
@@ -8,7 +8,6 @@ import { useStudentStore } from '../store';
 
 export default function ProfilePage() {
   const { t } = useI18n();
-  const { message } = AntApp.useApp();
   const navigate = useNavigate();
   const user = useStudentStore((s) => s.user);
   const avatar = useStudentStore((s) => s.avatar);
@@ -19,9 +18,21 @@ export default function ProfilePage() {
   const quizAssignments = useStudentStore((s) => s.quizAssignments);
   const fileRef = useRef<HTMLInputElement>(null);
   const [note, setNote] = useState('');
+  const [guideAssignments, setGuideAssignments] = useState<any[]>([]);
 
-  const taskKeys = ['guide', 'testing', 'typing'] as const;
-  const doneCount = taskKeys.filter((key) => tasks[key]).length;
+  useEffect(() => {
+    let alive = true;
+    Promise.all([API.guides(), API.quizzes()])
+      .then(([guides, quizzes]: any[]) => {
+        if (!alive) return;
+        setGuideAssignments(Array.isArray(guides.guides) ? guides.guides : []);
+        useStudentStore.setState({ quizAssignments: Array.isArray(quizzes.quizzes) ? quizzes.quizzes : [] });
+      })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, []);
+
+  const completedGuides = guideAssignments.filter((guide: any) => guide.completed).length;
   const submittedCount = quizAssignments.filter((quiz: any) => quiz.submittedAt).length;
   const displayName = user.name || 'Student';
 
@@ -29,6 +40,10 @@ export default function ProfilePage() {
     if (!file) return;
     if (!file.type.startsWith('image/')) {
       setNote(t('Choose an image file.'));
+      return;
+    }
+    if (file.size > 1024 * 1024) {
+      setNote(t('Choose an image under 1 MB.'));
       return;
     }
     const reader = new FileReader();
@@ -62,13 +77,13 @@ export default function ProfilePage() {
           <input ref={fileRef} type="file" accept="image/*" hidden onChange={(event) => chooseAvatar(event.target.files && event.target.files[0] || null)} />
           <Button onClick={() => fileRef.current?.click()}>{t('Change avatar')}</Button>
           <strong>{displayName}</strong>
-          <span>{user.cls || 'Class 01'}</span>
+          <span>{user.cls || t('Class')}</span>
           <Button onClick={logout}>{t('Log out')}</Button>
         </section>
         <section className="panel profile-dashboard">
           <div className="panel-head"><h2>Dashboard</h2><span>{t(loggedIn ? 'Signed in' : 'Not signed in')}</span></div>
           <div className="dashboard-grid">
-            <div className="dashboard-stat"><span>Tasks</span><strong>{doneCount} / {taskKeys.length}</strong></div>
+            <div className="dashboard-stat"><span>Guides</span><strong>{guideAssignments.length ? `${completedGuides} / ${guideAssignments.length}` : '0 / 0'}</strong></div>
             <div className="dashboard-stat"><span>Testing</span><strong>{quizAssignments.length ? `${submittedCount} / ${quizAssignments.length}` : '0 / 0'}</strong></div>
             <div className="dashboard-stat"><span>Typing</span><strong>{t(tasks.typing ? 'Completed' : 'Pending')}</strong></div>
             <div className="dashboard-stat"><span>Class</span><strong>{user.cls || '—'}</strong></div>

@@ -26,8 +26,8 @@ func (s *Server) handleStudentPlacement(w http.ResponseWriter, r *http.Request, 
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	if req.Seat < 1 || req.Seat > 60 {
-		writeError(w, http.StatusBadRequest, "invalid_seat", "Seat must be between 1 and 60.")
+	if limit := s.readSeatCount(r.Context()); req.Seat < 1 || req.Seat > limit {
+		writeError(w, http.StatusBadRequest, "invalid_seat", "Seat must be between 1 and "+strconv.Itoa(limit)+".")
 		return
 	}
 	var currentClass int64
@@ -90,6 +90,51 @@ func (s *Server) handleStudentPlacement(w http.ResponseWriter, r *http.Request, 
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "id": id, "classId": req.ClassID, "seat": req.Seat})
 }
 
+func (s *Server) handleReleaseStudentSession(w http.ResponseWriter, r *http.Request, sess session) {
+	if !requireTeacher(w, sess) {
+		return
+	}
+	id, ok := pathID(r, "id")
+	if !ok {
+		writeError(w, http.StatusBadRequest, "invalid_student", "Student id is invalid.")
+		return
+	}
+	var (
+		name    string
+		seat    int
+		classID int64
+	)
+	err := s.db.QueryRowContext(r.Context(),
+		`SELECT name, seat_no, class_id FROM student WHERE id = ?`, id,
+	).Scan(&name, &seat, &classID)
+	if errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "student_not_found", "Student not found.")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "Could not release the machine.")
+		return
+	}
+	state, err := s.readClassroom(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "Could not read the classroom.")
+		return
+	}
+	if classID != state.Class.ID {
+		writeError(w, http.StatusNotFound, "student_not_found", "Student is not in the current class.")
+		return
+	}
+	if _, err := s.db.ExecContext(r.Context(),
+		`DELETE FROM session WHERE role = 'student' AND student_id = ?`, id); err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "Could not release the machine.")
+		return
+	}
+	s.publish(r.Context(), "student.offline", map[string]any{
+		"classId": classID, "studentId": id, "studentName": name, "seat": seat,
+	})
+	s.respondClassroom(w, r, sess)
+}
+
 func (s *Server) handleDeleteStudent(w http.ResponseWriter, r *http.Request, sess session) {
 	if !requireTeacher(w, sess) {
 		return
@@ -114,6 +159,7 @@ func (s *Server) handleDeleteStudent(w http.ResponseWriter, r *http.Request, ses
 		`DELETE FROM mute WHERE student_id = ?`,
 		`DELETE FROM registration_use WHERE student_id = ?`,
 		`DELETE FROM typing_result WHERE student_id = ?`,
+		`DELETE FROM quick_answer WHERE student_id = ?`,
 		`DELETE FROM session WHERE student_id = ?`,
 	}
 	for _, statement := range statements {
@@ -170,16 +216,10 @@ func (s *Server) handleDeleteClass(w http.ResponseWriter, r *http.Request, sess 
 			writeError(w, http.StatusNotFound, "class_not_found", "Target class not found.")
 			return
 		}
-	}
-
-	var students int
-	if err := s.db.QueryRowContext(r.Context(), `SELECT COUNT(*) FROM student WHERE class_id = ?`, id).Scan(&students); err != nil {
-		writeError(w, http.StatusInternalServerError, "internal_error", "Could not delete the class.")
-		return
-	}
-	if students > 0 && moveTo == 0 {
-		writeError(w, http.StatusConflict, "class_not_empty", "Move or delete the students first.")
-		return
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "internal_error", "Could not delete the class.")
+			return
+		}
 	}
 
 	tx, err := s.db.BeginTx(r.Context(), nil)
@@ -189,7 +229,7 @@ func (s *Server) handleDeleteClass(w http.ResponseWriter, r *http.Request, sess 
 	}
 	defer tx.Rollback()
 
-	if students > 0 {
+	if moveTo != 0 {
 		var conflicts int
 		if err := tx.QueryRowContext(r.Context(),
 			`SELECT COUNT(*) FROM student a JOIN student b
@@ -208,6 +248,7 @@ func (s *Server) handleDeleteClass(w http.ResponseWriter, r *http.Request, sess 
 			`UPDATE quiz_assignment SET class_id = ? WHERE class_id = ?`,
 			`UPDATE message SET class_id = ? WHERE class_id = ?`,
 			`UPDATE typing_session SET class_id = ? WHERE class_id = ?`,
+			`UPDATE quick_response SET class_id = ? WHERE class_id = ?`,
 		} {
 			if _, err := tx.ExecContext(r.Context(), statement, moveTo, id); err != nil {
 				slog.Error("move class records", "error", err)
@@ -215,19 +256,36 @@ func (s *Server) handleDeleteClass(w http.ResponseWriter, r *http.Request, sess 
 				return
 			}
 		}
+		if _, err := tx.ExecContext(r.Context(), `DELETE FROM session WHERE class_id = ?`, id); err != nil {
+			writeError(w, http.StatusInternalServerError, "internal_error", "Could not delete the class.")
+			return
+		}
+		for _, statement := range []string{
+			`DELETE FROM registration_use WHERE code_id IN (SELECT id FROM access_code WHERE class_id = ?)`,
+			`DELETE FROM access_code WHERE class_id = ?`,
+		} {
+			if _, err := tx.ExecContext(r.Context(), statement, id); err != nil {
+				writeError(w, http.StatusInternalServerError, "internal_error", "Could not delete the class.")
+				return
+			}
+		}
 	} else {
 		var references int
 		if err := tx.QueryRowContext(r.Context(),
-			`SELECT (SELECT COUNT(*) FROM guide_assignment WHERE class_id = ?) +
+			`SELECT (SELECT COUNT(*) FROM student WHERE class_id = ?) +
+			        (SELECT COUNT(*) FROM guide_assignment WHERE class_id = ?) +
 			        (SELECT COUNT(*) FROM quiz_assignment WHERE class_id = ?) +
 			        (SELECT COUNT(*) FROM message WHERE class_id = ?) +
-			        (SELECT COUNT(*) FROM typing_session WHERE class_id = ?)`,
-			id, id, id, id).Scan(&references); err != nil {
+			        (SELECT COUNT(*) FROM typing_session WHERE class_id = ?) +
+			        (SELECT COUNT(*) FROM quick_response WHERE class_id = ?) +
+			        (SELECT COUNT(*) FROM access_code WHERE class_id = ?) +
+			        (SELECT COUNT(*) FROM session WHERE class_id = ?)`,
+			id, id, id, id, id, id, id, id).Scan(&references); err != nil {
 			writeError(w, http.StatusInternalServerError, "internal_error", "Could not delete the class.")
 			return
 		}
 		if references > 0 {
-			writeError(w, http.StatusConflict, "class_in_use", "This class still has guides, testing, messages or typing history.")
+			writeError(w, http.StatusConflict, "class_in_use", "This class still has students, sessions, codes or content history.")
 			return
 		}
 	}

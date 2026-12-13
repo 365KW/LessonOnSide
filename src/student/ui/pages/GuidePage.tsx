@@ -9,7 +9,7 @@ import { useLosRefresh } from '../events';
 import { useStudentStore } from '../store';
 
 export default function GuidePage() {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const { message } = AntApp.useApp();
   const navigate = useNavigate();
   const markTask = useStudentStore((s) => s.markTask);
@@ -43,7 +43,7 @@ export default function GuidePage() {
     }
   }, [t]);
 
-  useEffect(() => { openList(); markTask('guide'); }, []);
+  useEffect(() => { openList(); }, []);
   useLosRefresh(useCallback((type) => { if (type === 'guide.assigned') openList(); }, [openList]));
 
   function back() {
@@ -52,7 +52,7 @@ export default function GuidePage() {
     openList();
   }
 
-  async function answer(kind: string, value: unknown) {
+  async function answer(value: unknown) {
     if (!detail) return;
     try {
       const result = await API.guideAnswer(activeId, detail.blockIndex, value);
@@ -71,6 +71,7 @@ export default function GuidePage() {
   async function submit() {
     try {
       await API.guideSubmit(activeId);
+      markTask('guide');
       setDetail(await API.guideAssignment(activeId));
       setNote(t('Submitted.'));
     } catch (err: any) {
@@ -81,8 +82,13 @@ export default function GuidePage() {
   function renderBlock(block: any, current: boolean, key: number) {
     const kind = block.kind || 'text';
     if (kind === 'html') {
-      const doc = `<!doctype html><html><head><meta charset="utf-8"><style>${block.css || ''}</style></head><body>${block.html || ''}<script>${block.js || ''}<\/script></body></html>`;
-      return <section className="guide-block" key={key}><iframe className="guide-module" sandbox="allow-scripts" srcDoc={doc} /></section>;
+      const doc = `<!doctype html><html lang="${lang}"><head><meta charset="utf-8"><style>${block.css || ''}</style></head><body>${block.html || ''}<script>${block.js || ''}<\/script></body></html>`;
+      return (
+        <section className="guide-block" key={key}>
+          <iframe className="guide-module" title={block.title || 'Guide content'} sandbox="allow-scripts" srcDoc={doc} />
+          {current ? <div className="inline-actions"><Button type="primary" onClick={() => answer(null)}>{t('Continue')}</Button></div> : null}
+        </section>
+      );
     }
     if (kind === 'fill') {
       return (
@@ -92,7 +98,7 @@ export default function GuidePage() {
           {current ? (
             <div className="settings-control">
               <Input value={fill} onChange={(event) => setFill(event.target.value)} />
-              <Button onClick={() => answer('fill', fill)}>{t('Check')}</Button>
+              <Button onClick={() => answer(fill)}>{t('Check')}</Button>
             </div>
           ) : <p className="hint">{t('Answered')}</p>}
         </section>
@@ -106,7 +112,7 @@ export default function GuidePage() {
           <p>{block.prompt || ''}</p>
           <div className="guide-options">
             {options.map((option: unknown, index: number) => current
-              ? <Button key={index} onClick={() => answer('choice', index)}>{String(option)}</Button>
+              ? <Button key={index} onClick={() => answer(index)}>{String(option)}</Button>
               : <span className="guide-option" key={index}>{String(option)}</span>)}
           </div>
         </section>
@@ -116,7 +122,7 @@ export default function GuidePage() {
       <section className="guide-block" key={key}>
         <h3>{block.title || ''}</h3>
         <div className="guide-text">{block.body || ''}</div>
-        {current ? <div className="inline-actions"><Button type="primary" onClick={() => answer('continue', null)}>{t('Continue')}</Button></div> : null}
+        {current ? <div className="inline-actions"><Button type="primary" onClick={() => answer(null)}>{t('Continue')}</Button></div> : null}
       </section>
     );
   }
@@ -139,7 +145,7 @@ export default function GuidePage() {
             </div>
             <article className="assigned-content">
               {(Array.isArray(detail.blocks) ? detail.blocks : []).map((block: any, index: number) => index <= Number(detail.blockIndex || 0) ? renderBlock(block, index === Number(detail.blockIndex || 0) && !detail.completed, index) : null)}
-              {(!detail.blocks || !detail.blocks.length || Number(detail.blockIndex) >= detail.blocks.length || detail.completed) ? (
+              {!detail.submittedAt && (!detail.blocks || !detail.blocks.length || Number(detail.blockIndex) >= detail.blocks.length || detail.completed) ? (
                 <div className="inline-actions"><Button type="primary" onClick={submit}>{t('Submit')}</Button></div>
               ) : null}
               <div className="settings-note">{note}</div>

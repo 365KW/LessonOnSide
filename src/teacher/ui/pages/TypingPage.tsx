@@ -4,6 +4,7 @@ import { apiMessage } from '../../../shared/errors';
 import { formatTime } from '../../../shared/format';
 import { useI18n } from '../../../shared/i18n';
 import { API } from '../api';
+import { useLosRefresh } from '../events';
 import { useTeacherStore } from '../store';
 
 const TYPING_MODES: Record<string, string> = { fixed: 'Fixed article', free: 'Free choice', finger: 'Finger training' };
@@ -31,10 +32,10 @@ export default function TypingPage() {
       const [articleData, sessionData] = await Promise.all([API.typingArticles(), API.typingSessions()]);
       const list = Array.isArray(articleData.articles) ? articleData.articles : [];
       const sessionList = Array.isArray(sessionData.sessions) ? sessionData.sessions : [];
-      const running = sessionList.find((item: any) => !item.endedAt);
-      useTeacherStore.setState({ typingArticles: list, typingSessions: sessionList, activeTyping: running ? running.id : 0 });
-      if (running) {
-        const resultData = await API.typingResults(running.id);
+      const latest = sessionList[0] || null;
+      useTeacherStore.setState({ typingArticles: list, typingSessions: sessionList, activeTyping: latest ? latest.id : 0 });
+      if (latest) {
+        const resultData = await API.typingResults(latest.id);
         useTeacherStore.setState({ typingResults: Array.isArray(resultData.results) ? resultData.results : [] });
       } else {
         useTeacherStore.setState({ typingResults: [] });
@@ -45,6 +46,7 @@ export default function TypingPage() {
   }
 
   useEffect(() => { load(); }, []);
+  useLosRefresh((type) => { if (type.startsWith('typing.')) load(); });
 
   useEffect(() => {
     if (live) {
@@ -121,10 +123,14 @@ export default function TypingPage() {
   }
 
   function exportResults() {
+    const cell = (value: unknown) => {
+      const text = String(value ?? '');
+      return /[",\n]/.test(text) ? '"' + text.replace(/"/g, '""') + '"' : text;
+    };
     const rows = [['Student', 'WPM', 'Correct', 'Errors', 'Seconds']].concat(
       results.map((result: any) => [result.studentName, result.wpm, result.correct, result.errors, Math.round((result.elapsedMS || 0) / 1000)])
     );
-    navigator.clipboard.writeText(rows.map((row) => row.join(',')).join('\n'))
+    navigator.clipboard.writeText(rows.map((row) => row.map(cell).join(',')).join('\n'))
       .then(() => message.success('Results copied.'))
       .catch(() => message.error('Copy failed.'));
   }

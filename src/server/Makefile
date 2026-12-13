@@ -4,7 +4,7 @@ export GOPROXY
 .PHONY: run test build fmt vet
 
 run:
-	cd .. && cargo run -p lessononside-teacher
+	go run ./cmd/losd
 
 test:
 	go test ./...

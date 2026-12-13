@@ -1,4 +1,4 @@
-import { App as AntApp, Button, Form, Input } from 'antd';
+import { Button, Form, Input } from 'antd';
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { apiMessage } from '../../../shared/errors';
@@ -12,7 +12,6 @@ import SettingsModal from '../components/SettingsModal';
 
 export default function LoginPage() {
   const { t } = useI18n();
-  const { message } = AntApp.useApp();
   const navigate = useNavigate();
   const user = useStudentStore((s) => s.user);
   const patchUser = useStudentStore((s) => s.patchUser);
@@ -49,7 +48,7 @@ export default function LoginPage() {
   }, []);
 
   function handleError(err: any, setter: (value: string) => void) {
-    setter(apiMessage(err, t, API.base(), 'ui.auth.login_invalid_student'));
+    setter(apiMessage(err, t, API.base(), 'Wrong student name or password.'));
     setEnrollVisible(Boolean(err && err.code === 'machine_not_enrolled'));
   }
 
@@ -139,7 +138,7 @@ export default function LoginPage() {
         <button className="login-logo" type="button" onClick={() => setSettingsOpen(true)} title={t('Settings')} aria-label={t('Settings')}><GearIcon width={18} height={18} /></button>
         <span className={`class-pill${status && status.active ? ' open' : ''}`} title={t('Current class. Ask the teacher if this is wrong; students cannot change it.')}>
           <GridIcon width={15} height={15} />
-          <span>{offline ? t('ui.system.server_offline') : status ? `${status.cls} · ${t(status.active ? 'Open' : 'Closed')}` : t('Checking server…')}</span>
+          <span>{offline ? t('Server offline') : status ? `${status.cls} · ${t(status.active ? 'Lesson open' : 'Lesson closed')}` : t('Checking server…')}</span>
           <i className="class-dot" />
         </span>
       </header>
@@ -176,7 +175,7 @@ export default function LoginPage() {
                 <Button type="primary" htmlType="submit" loading={busy}>{t('Register')}</Button>
               </div>
               <div className="login-note">{signupNote}</div>
-              <p className="hint">Your name is visible to the teacher and can be corrected there.</p>
+              <p className="hint">{t('Your name is visible to the teacher and can be corrected there.')}</p>
               <p className="login-switch"><button type="button" className="text-link" onClick={() => { setMode('login'); setNote(''); }}>{t('Back to sign in')}</button></p>
             </Form>
           )}

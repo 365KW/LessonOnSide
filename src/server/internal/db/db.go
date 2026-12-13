@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	_ "embed"
-	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -52,6 +51,7 @@ func Open(path string) (*sql.DB, error) {
 		database.Close()
 		return nil, err
 	}
+	_ = os.Chmod(abs, 0o600)
 	if err := migrate(ctx, database); err != nil {
 		database.Close()
 		return nil, err
@@ -66,18 +66,28 @@ func Open(path string) (*sql.DB, error) {
 		database.Close()
 		return nil, err
 	}
-	// Replace values used by earlier builds, without touching custom data.
-	if _, err := database.ExecContext(ctx,
-		`UPDATE teacher SET display_name = 'Teacher' WHERE display_name = 'TeacherName'`); err != nil {
-		database.Close()
-		return nil, fmt.Errorf("migrate teacher display name: %w", err)
-	}
-	if _, err := database.ExecContext(ctx,
-		`UPDATE classroom_state SET lesson_topic = '' WHERE lesson_topic = 'Teaching content placeholder'`); err != nil {
-		database.Close()
-		return nil, fmt.Errorf("migrate lesson topic: %w", err)
-	}
 	return database, nil
+}
+
+var migrations = [][]string{
+	{
+		`UPDATE teacher SET display_name = 'Teacher' WHERE display_name = 'TeacherName'`,
+		`UPDATE classroom_state SET lesson_topic = '' WHERE lesson_topic = 'Teaching content placeholder'`,
+		`DELETE FROM student
+		  WHERE name GLOB 'Student [0-9][0-9]'
+		    AND NOT EXISTS (SELECT 1 FROM app_setting WHERE key = 'seed_version')
+		    AND id NOT IN (SELECT student_id FROM session WHERE student_id IS NOT NULL)
+		    AND id NOT IN (SELECT student_id FROM guide_progress)
+		    AND id NOT IN (SELECT student_id FROM guide_assignment WHERE student_id IS NOT NULL)
+		    AND id NOT IN (SELECT student_id FROM quiz_result)
+		    AND id NOT IN (SELECT student_id FROM quiz_assignment WHERE student_id IS NOT NULL)
+		    AND id NOT IN (SELECT student_id FROM message)
+		    AND id NOT IN (SELECT student_id FROM mute)
+		    AND id NOT IN (SELECT student_id FROM registration_use)
+		    AND id NOT IN (SELECT student_id FROM typing_result)
+		    AND id NOT IN (SELECT student_id FROM quick_answer)`,
+		`INSERT OR IGNORE INTO app_setting(key, value) VALUES ('seed_version', '2')`,
+	},
 }
 
 func migrate(ctx context.Context, database *sql.DB) error {
@@ -85,13 +95,33 @@ func migrate(ctx context.Context, database *sql.DB) error {
 		return fmt.Errorf("migrate schema: %w", err)
 	}
 	var version int
-	err := database.QueryRowContext(ctx, `SELECT COALESCE(MAX(version), 0) FROM schema_version`).Scan(&version)
-	if err != nil {
+	if err := database.QueryRowContext(ctx,
+		`SELECT COALESCE(MAX(version), 0) FROM schema_version`).Scan(&version); err != nil {
 		return fmt.Errorf("read schema version: %w", err)
 	}
 	if version == 0 {
 		if _, err := database.ExecContext(ctx, `INSERT INTO schema_version(version) VALUES (1)`); err != nil {
 			return fmt.Errorf("record schema version: %w", err)
+		}
+		version = 1
+	}
+	for next := version + 1; next <= len(migrations)+1; next++ {
+		tx, err := database.BeginTx(ctx, nil)
+		if err != nil {
+			return fmt.Errorf("migration %d: %w", next, err)
+		}
+		for _, statement := range migrations[next-2] {
+			if _, err := tx.ExecContext(ctx, statement); err != nil {
+				tx.Rollback()
+				return fmt.Errorf("migration %d: %w", next, err)
+			}
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO schema_version(version) VALUES (?)`, next); err != nil {
+			tx.Rollback()
+			return fmt.Errorf("migration %d: %w", next, err)
+		}
+		if err := tx.Commit(); err != nil {
+			return fmt.Errorf("migration %d: %w", next, err)
 		}
 	}
 	return nil
@@ -167,24 +197,6 @@ func seed(ctx context.Context, database *sql.DB) error {
 	if _, err := tx.ExecContext(ctx,
 		`INSERT OR IGNORE INTO app_setting(key, value) VALUES ('seat_columns', '10')`); err != nil {
 		return err
-	}
-
-	// Students register themselves with a class enrollment code. Earlier
-	// builds pre-filled Student 01..60; remove those placeholders once.
-	var version string
-	err = tx.QueryRowContext(ctx, `SELECT value FROM app_setting WHERE key = 'seed_version'`).Scan(&version)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return err
-	}
-	if errors.Is(err, sql.ErrNoRows) {
-		if _, err := tx.ExecContext(ctx,
-			`DELETE FROM student WHERE name GLOB 'Student [0-9][0-9]'`); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO app_setting(key, value) VALUES ('seed_version', '2')`); err != nil {
-			return err
-		}
 	}
 
 	return tx.Commit()

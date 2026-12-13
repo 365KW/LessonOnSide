@@ -7,6 +7,7 @@
   ],
   "permissions": [
     "core:default",
+    "allow-device-fingerprint",
     "allow-open-software-info"
   ]
 }

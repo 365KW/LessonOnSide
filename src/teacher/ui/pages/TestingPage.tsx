@@ -1,25 +1,41 @@
 import { App as AntApp, Button, Empty, Input, Select, Tag } from 'antd';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { loadDraft, saveDraft } from '../../../shared/draft';
 import { apiMessage } from '../../../shared/errors';
-import { formatTime, prettyJSON } from '../../../shared/format';
+import { formatTime, pad, prettyJSON } from '../../../shared/format';
 import { useI18n } from '../../../shared/i18n';
 import { API } from '../api';
+import { useLosRefresh } from '../events';
 import { useTeacherStore } from '../store';
 
 type QuizDraft = { id: number; title: string; status: string; modules: string } | null;
 
 const STATUS_LABEL: Record<string, string> = { draft: 'Draft', archived: 'Archived' };
+const DRAFT_KEY = 'los-quiz-editor-draft-v1';
 
 export default function TestingPage() {
   const { t } = useI18n();
   const { message } = AntApp.useApp();
   const tests = useTeacherStore((s) => s.tests);
+  const classId = useTeacherStore((s) => s.classId);
+  const classes = useTeacherStore((s) => s.classes);
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState('all');
-  const [draft, setDraft] = useState<QuizDraft>(null);
+  const [draft, setDraftState] = useState<QuizDraft>(() => {
+    const saved = loadDraft<QuizDraft>(DRAFT_KEY);
+    return saved && saved.status === 'draft' ? saved : null;
+  });
+  const setDraft = (value: QuizDraft) => {
+    setDraftState(value);
+    saveDraft(DRAFT_KEY, value);
+  };
+  const [results, setResults] = useState<any[]>([]);
   const [note, setNote] = useState('');
   const [publishTarget, setPublishTarget] = useState('class');
-  const [publishIds, setPublishIds] = useState('');
+  const [publishIds, setPublishIds] = useState<number[]>([]);
+  const currentClass = classes.find((item: any) => Number(item.id) === Number(classId));
+  const studentOptions = Object.entries(currentClass && currentClass.students ? currentClass.students : {})
+    .map(([value, label]) => ({ value: Number(value), label: String(label) }));
   const [busy, setBusy] = useState(false);
 
   async function load() {
@@ -32,6 +48,12 @@ export default function TestingPage() {
   }
 
   useEffect(() => { load(); }, []);
+  useLosRefresh(useCallback((type: string) => {
+    if (type !== 'quiz.submitted' || !draft || draft.status === 'draft') return;
+    API.quizResults(draft.id)
+      .then((data: any) => setResults(Array.isArray(data.results) ? data.results : []))
+      .catch(() => {});
+  }, [draft]));
 
   const rows = useMemo(() => tests
     .filter((test: any) => filter === 'all' || test.status === filter)
@@ -43,7 +65,12 @@ export default function TestingPage() {
       setDraft({ id: quiz.id, title: quiz.title, status: quiz.status, modules: prettyJSON(quiz.modules) });
       setNote('');
       setPublishTarget('class');
-      setPublishIds('');
+      setPublishIds([]);
+      setResults([]);
+      if (quiz.status !== 'draft') {
+        const data = await API.quizResults(id);
+        setResults(Array.isArray(data.results) ? data.results : []);
+      }
     } catch (err: any) {
       message.error(apiMessage(err, t, API.base()));
     }
@@ -62,22 +89,32 @@ export default function TestingPage() {
     }
   }
 
-  async function save() {
-    if (!draft) return;
+  async function persistDraft(): Promise<boolean> {
+    if (!draft) return false;
     let modules;
     try {
       modules = JSON.parse(draft.modules || '[]');
     } catch (_) {
       setNote('Questions must be valid JSON.');
-      return;
+      return false;
     }
-    setBusy(true);
     try {
       await API.updateQuiz(draft.id, { title: draft.title.trim(), modules });
-      setNote('Saved.');
-      await load();
+      return true;
     } catch (err: any) {
       setNote(apiMessage(err, t, API.base()));
+      return false;
+    }
+  }
+
+  async function save() {
+    if (!draft) return;
+    setBusy(true);
+    try {
+      if (await persistDraft()) {
+        setNote('Saved.');
+        await load();
+      }
     } finally {
       setBusy(false);
     }
@@ -85,13 +122,14 @@ export default function TestingPage() {
 
   async function publish() {
     if (!draft) return;
-    const ids = publishTarget === 'students' ? publishIds.split(',').map((value) => Number(value.trim())).filter(Boolean) : [];
+    const ids = publishTarget === 'students' ? publishIds : [];
     if (publishTarget === 'students' && !ids.length) {
-      setNote('Enter at least one student id.');
+      setNote('Choose at least one student.');
       return;
     }
     setBusy(true);
     try {
+      if (draft.status === 'draft' && !(await persistDraft())) return;
       await API.publishQuiz(draft.id, ids);
       setDraft(null);
       await load();
@@ -141,14 +179,45 @@ export default function TestingPage() {
             <h2>{draft.title || 'Testing'}</h2>
             <div className="form-field"><label>Title</label><Input disabled={readonly} value={draft.title} onChange={(event) => setDraft({ ...draft, title: event.target.value })} /></div>
             <div className="form-field"><label>Questions (JSON array)</label><Input.TextArea disabled={readonly} rows={14} value={draft.modules} onChange={(event) => setDraft({ ...draft, modules: event.target.value })} /></div>
+            {readonly ? (
+              <div className="form-field">
+                <label>Results</label>
+                <div className="table-wrap">
+                  <table className="record-table manage-table">
+                    <thead><tr><th>Student</th><th className="rank">Seat</th><th className="num">Score</th><th>Submitted</th></tr></thead>
+                    <tbody>
+                      {results.map((row: any) => (
+                        <tr key={`${row.assignmentId}-${row.studentId}`}>
+                          <td>{row.studentName}</td>
+                          <td className="rank">{pad(row.seat)}</td>
+                          <td className="num">{row.score != null ? `${row.score}%` : '—'}</td>
+                          <td>{row.submittedAt ? formatTime(row.submittedAt) : 'Not submitted'}</td>
+                        </tr>
+                      ))}
+                      {!results.length ? <tr><td colSpan={4} className="hint">No assignments yet.</td></tr> : null}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            ) : null}
             <div className="form-field">
               <label>Publish target</label>
               <Select value={publishTarget} onChange={setPublishTarget} options={[{ value: 'class', label: 'Whole class' }, { value: 'students', label: 'Selected students' }]} />
             </div>
-            <div className="form-field"><label>Student ids</label><Input disabled={publishTarget !== 'students'} value={publishIds} onChange={(event) => setPublishIds(event.target.value)} placeholder="1, 2, 3" /></div>
+            <div className="form-field">
+              <label>Students</label>
+              <Select
+                mode="multiple"
+                disabled={publishTarget !== 'students'}
+                value={publishIds}
+                onChange={setPublishIds}
+                options={studentOptions}
+                placeholder={studentOptions.length ? 'Choose students' : 'No students in this class'}
+              />
+            </div>
             <div className="inline-actions">
               <Button type="primary" loading={busy} disabled={readonly} onClick={save}>Save</Button>
-              <Button loading={busy} onClick={publish}>Publish</Button>
+              <Button loading={busy} disabled={readonly} onClick={publish}>Publish</Button>
               <Button danger onClick={() => remove(draft.id)}>Delete</Button>
             </div>
             <div className="settings-note">{note}</div>
@@ -161,7 +230,7 @@ export default function TestingPage() {
   return (
     <section className="page active">
       <header className="page-bar">
-        <div className="page-bar-left"><h1>Testing</h1><span className="muted">Available in every session</span></div>
+        <div className="page-bar-left"><h1>Testing</h1><span className="muted">Content library</span></div>
         <div className="page-bar-actions"><Button type="primary" loading={busy} onClick={createTest}>New testing</Button></div>
       </header>
       <div className="page-scroll">
@@ -175,7 +244,7 @@ export default function TestingPage() {
             ))}
           </div>
         </div>
-        <p className="doc-note">Publishing sends a copy to students and moves the test to the archive. Question styles are not fixed yet; every test is a set of generic modules.</p>
+        <p className="doc-note">Publishing requires an active lesson. Each student gets a snapshot of the test, and the original moves to the archive.</p>
         <div className="doc-list">
           <div className="doc-head"><span /><span>Testing</span><span>Status</span><span>Edited</span><span>Actions</span></div>
           {rows.map((test: any) => (

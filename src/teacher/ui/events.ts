@@ -9,24 +9,28 @@ export function useTeacherEvents(enabled: boolean) {
   useEffect(() => {
     if (!enabled || !API.token) return;
     let timer: number | undefined;
+    const pending = new Set<string>();
     const schedule = (type: string) => {
+      pending.add(type);
       clearTimeout(timer);
       timer = window.setTimeout(async () => {
+        const types = [...pending];
+        pending.clear();
         try {
           applyClassroom(await API.classroom());
-          window.dispatchEvent(new CustomEvent('los:refresh', { detail: type }));
-        } catch (err: any) {
-          if (err && err.status === 401) window.dispatchEvent(new Event('los:session-expired'));
-        }
+          types.forEach((item) => window.dispatchEvent(new CustomEvent('los:refresh', { detail: item })));
+        } catch (_) {}
       }, 200);
     };
-    const source = new EventSource(`${API.base()}/api/events?since=0&token=${encodeURIComponent(API.token)}`);
+    const source = new EventSource(`${API.base()}/api/events?token=${encodeURIComponent(API.token)}`);
     source.onopen = () => setConnected(true);
     source.onerror = () => setConnected(false);
     [
       'classroom.updated', 'lesson.started', 'lesson.ended', 'student.online', 'student.offline',
       'student.updated', 'machine.updated', 'enrollment.requested', 'enrollment.resolved',
-      'message.new', 'mute.updated', 'quick-response.started', 'quick-response.answered', 'quick-response.ended'
+      'message.new', 'mute.updated', 'quick-response.started', 'quick-response.answered', 'quick-response.ended',
+      'typing.started', 'typing.updated', 'typing.ended', 'typing.result',
+      'guide.submitted', 'quiz.submitted', 'student.removed'
     ].forEach((type) => source.addEventListener(type, () => schedule(type)));
     return () => {
       source.close();

@@ -16,11 +16,13 @@ export default function TestingPage() {
   const { t } = useI18n();
   const { message } = AntApp.useApp();
   const navigate = useNavigate();
+  const markTask = useStudentStore((s) => s.markTask);
   const [assignments, setAssignments] = useState<any[]>([]);
   const [activeId, setActiveId] = useState(0);
   const [detail, setDetail] = useState<any>(null);
   const [status, setStatus] = useState('');
   const saveTimer = useRef<number | undefined>(undefined);
+  const saveChain = useRef<Promise<void>>(Promise.resolve());
 
   const loadList = useCallback(async () => {
     try {
@@ -37,6 +39,7 @@ export default function TestingPage() {
   useLosRefresh(useCallback((type) => { if (type === 'quiz.assigned') loadList(); }, [loadList]));
 
   async function openQuiz(id: number) {
+    window.clearTimeout(saveTimer.current);
     try {
       const data = await API.quizAssignment(id);
       setDetail(data);
@@ -49,13 +52,17 @@ export default function TestingPage() {
 
   function scheduleSave(answers: unknown) {
     window.clearTimeout(saveTimer.current);
-    saveTimer.current = window.setTimeout(async () => {
-      if (!activeId || !detail || detail.submittedAt) return;
-      try {
-        await API.quizProgress(activeId, answers);
-      } catch (err: any) {
-        setStatus(apiMessage(err, t, API.base()));
-      }
+    const id = activeId;
+    const submitted = Boolean(detail && detail.submittedAt);
+    saveTimer.current = window.setTimeout(() => {
+      if (!id || submitted) return;
+      saveChain.current = saveChain.current.then(async () => {
+        try {
+          await API.quizProgress(id, answers);
+        } catch (err: any) {
+          setStatus(apiMessage(err, t, API.base()));
+        }
+      });
     }, 400);
   }
 
@@ -68,8 +75,16 @@ export default function TestingPage() {
 
   async function submit() {
     if (!activeId || !detail || detail.submittedAt) return;
+    window.clearTimeout(saveTimer.current);
     try {
+      await saveChain.current;
+      try {
+        await API.quizProgress(activeId, detail.answers || {});
+      } catch (err: any) {
+        if (err && err.code !== 'quiz_submitted') throw err;
+      }
       const result = await API.quizSubmit(activeId);
+      markTask('testing');
       setDetail(await API.quizAssignment(activeId));
       await loadList();
       setStatus(`${t('Score')}: ${result.score}%`);
@@ -79,6 +94,12 @@ export default function TestingPage() {
   }
 
   function exit() {
+    window.clearTimeout(saveTimer.current);
+    if (activeId && detail && !detail.submittedAt) {
+      const id = activeId;
+      const answers = detail.answers || {};
+      saveChain.current = saveChain.current.then(() => API.quizProgress(id, answers)).catch(() => {});
+    }
     setDetail(null);
     setActiveId(0);
     setStatus('');
@@ -183,7 +204,7 @@ export default function TestingPage() {
             <button className="test-exit" type="button" onClick={exit}>← back</button>
             <div className="test-nav-head">Teacher testing</div>
             <div className="test-nav-list">
-              {(detail.modules || []).map((module: any, index: number) => (
+              {(detail.modules || []).map((_module: any, index: number) => (
                 <button
                   key={index}
                   type="button"

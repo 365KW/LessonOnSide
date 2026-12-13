@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -8,6 +9,7 @@ import (
 	"math"
 	"net/http"
 	"strings"
+	"time"
 )
 
 type typingArticleInfo struct {
@@ -44,10 +46,8 @@ type typingStartRequest struct {
 }
 
 type typingResultRequest struct {
-	SessionID int64 `json:"sessionId"`
-	Correct   int   `json:"correct"`
-	Errors    int   `json:"errors"`
-	ElapsedMS int   `json:"elapsedMs"`
+	SessionID int64  `json:"sessionId"`
+	Text      string `json:"text"`
 }
 
 type typingResultInfo struct {
@@ -58,6 +58,58 @@ type typingResultInfo struct {
 	Errors      int     `json:"errors"`
 	ElapsedMS   int     `json:"elapsedMs"`
 	SubmittedAt string  `json:"submittedAt"`
+}
+
+func typingExpired(startedAt string, minutes int) bool {
+	if startedAt == "" || minutes <= 0 {
+		return false
+	}
+	start, err := time.Parse(time.RFC3339, startedAt)
+	return err == nil && time.Now().UTC().After(start.Add(time.Duration(minutes)*time.Minute))
+}
+
+func (s *Server) endLiveTyping(ctx context.Context, classID int64) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT id FROM typing_session WHERE class_id = ? AND ended_at IS NULL`, classID)
+	if err != nil {
+		return
+	}
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if rows.Scan(&id) == nil {
+			ids = append(ids, id)
+		}
+	}
+	rows.Close()
+	stamp := now()
+	for _, id := range ids {
+		result, err := s.db.ExecContext(ctx,
+			`UPDATE typing_session SET ended_at = ? WHERE id = ? AND ended_at IS NULL`, stamp, id)
+		if err != nil {
+			continue
+		}
+		if rows, _ := result.RowsAffected(); rows > 0 {
+			s.publish(ctx, "typing.ended", map[string]any{"sessionId": id})
+		}
+	}
+}
+
+func (s *Server) settleTypingSession(ctx context.Context, id int64, startedAt string, minutes int, endedAt *string) {
+	if *endedAt != "" || !typingExpired(startedAt, minutes) {
+		return
+	}
+	stamp := now()
+	result, err := s.db.ExecContext(ctx,
+		`UPDATE typing_session SET ended_at = ? WHERE id = ? AND ended_at IS NULL`, stamp, id)
+	if err != nil {
+		slog.Warn("settle typing session", "error", err)
+		return
+	}
+	*endedAt = stamp
+	if rows, _ := result.RowsAffected(); rows > 0 {
+		s.publish(ctx, "typing.ended", map[string]any{"sessionId": id})
+	}
 }
 
 func (s *Server) handleTypingArticles(w http.ResponseWriter, r *http.Request, sess session) {
@@ -110,6 +162,10 @@ func (s *Server) handleTypingArticles(w http.ResponseWriter, r *http.Request, se
 			return
 		}
 		list = append(list, item)
+	}
+	if err := rows.Err(); err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "Could not load articles.")
+		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"articles": list})
 }
@@ -187,6 +243,9 @@ func (s *Server) handleTypingSessions(w http.ResponseWriter, r *http.Request, se
 		return
 	}
 	if r.Method == http.MethodPost {
+		if !s.requireLessonActive(w, r) {
+			return
+		}
 		var req typingStartRequest
 		if !decodeJSON(w, r, &req) {
 			return
@@ -219,6 +278,7 @@ func (s *Server) handleTypingSessions(w http.ResponseWriter, r *http.Request, se
 			writeError(w, http.StatusInternalServerError, "internal_error", "Could not start typing.")
 			return
 		}
+		s.endLiveTyping(r.Context(), state.Class.ID)
 		snapshot, _ := json.Marshal(article)
 		stamp := now()
 		result, err := s.db.ExecContext(r.Context(),
@@ -240,10 +300,15 @@ func (s *Server) handleTypingSessions(w http.ResponseWriter, r *http.Request, se
 		return
 	}
 
+	state, err := s.readClassroom(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "Could not load typing history.")
+		return
+	}
 	rows, err := s.db.QueryContext(r.Context(),
 		`SELECT id, class_id, COALESCE(article_id, 0), title, mode, duration_minutes, allowed,
 		        COALESCE(started_at, ''), COALESCE(ended_at, ''), created_at
-		   FROM typing_session ORDER BY id DESC LIMIT 50`)
+		   FROM typing_session WHERE class_id = ? ORDER BY id DESC LIMIT 50`, state.Class.ID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", "Could not load typing history.")
 		return
@@ -260,6 +325,15 @@ func (s *Server) handleTypingSessions(w http.ResponseWriter, r *http.Request, se
 		}
 		item.Allowed = allowed == 1
 		list = append(list, item)
+	}
+	if err := rows.Err(); err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "Could not load typing history.")
+		return
+	}
+	rows.Close()
+	for index := range list {
+		s.settleTypingSession(r.Context(), list[index].ID, list[index].StartedAt,
+			list[index].DurationMinutes, &list[index].EndedAt)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"sessions": list})
 }
@@ -280,9 +354,14 @@ func (s *Server) handleTypingSessionAction(w http.ResponseWriter, r *http.Reques
 		if !decodeJSON(w, r, &req) {
 			return
 		}
-		if _, err := s.db.ExecContext(r.Context(),
-			`UPDATE typing_session SET allowed = ? WHERE id = ?`, boolInt(req.Allowed), id); err != nil {
+		result, err := s.db.ExecContext(r.Context(),
+			`UPDATE typing_session SET allowed = ? WHERE id = ?`, boolInt(req.Allowed), id)
+		if err != nil {
 			writeError(w, http.StatusInternalServerError, "internal_error", "Could not change typing.")
+			return
+		}
+		if rows, _ := result.RowsAffected(); rows == 0 {
+			writeError(w, http.StatusNotFound, "session_not_found", "Typing session not found.")
 			return
 		}
 		s.publish(r.Context(), "typing.updated", map[string]any{"sessionId": id, "allowed": req.Allowed})
@@ -291,9 +370,14 @@ func (s *Server) handleTypingSessionAction(w http.ResponseWriter, r *http.Reques
 	}
 	if strings.HasSuffix(r.URL.Path, "/stop") {
 		stamp := now()
-		if _, err := s.db.ExecContext(r.Context(),
-			`UPDATE typing_session SET ended_at = ? WHERE id = ? AND ended_at IS NULL`, stamp, id); err != nil {
+		result, err := s.db.ExecContext(r.Context(),
+			`UPDATE typing_session SET ended_at = ? WHERE id = ? AND ended_at IS NULL`, stamp, id)
+		if err != nil {
 			writeError(w, http.StatusInternalServerError, "internal_error", "Could not stop typing.")
+			return
+		}
+		if rows, _ := result.RowsAffected(); rows == 0 {
+			writeError(w, http.StatusNotFound, "session_not_found", "Typing session not found or already stopped.")
 			return
 		}
 		s.publish(r.Context(), "typing.ended", map[string]any{"sessionId": id})
@@ -311,6 +395,17 @@ func (s *Server) handleTypingResults(w http.ResponseWriter, r *http.Request, ses
 	if !ok {
 		writeError(w, http.StatusBadRequest, "invalid_session", "Session id is invalid.")
 		return
+	}
+	var (
+		startedAt string
+		endedAt   string
+		minutes   int
+	)
+	if err := s.db.QueryRowContext(r.Context(),
+		`SELECT COALESCE(started_at, ''), duration_minutes, COALESCE(ended_at, '')
+		   FROM typing_session WHERE id = ?`, id,
+	).Scan(&startedAt, &minutes, &endedAt); err == nil {
+		s.settleTypingSession(r.Context(), id, startedAt, minutes, &endedAt)
 	}
 	rows, err := s.db.QueryContext(r.Context(),
 		`SELECT tr.student_id, st.name, tr.wpm, tr.correct, tr.errors, tr.elapsed_ms, tr.submitted_at
@@ -332,6 +427,10 @@ func (s *Server) handleTypingResults(w http.ResponseWriter, r *http.Request, ses
 			return
 		}
 		list = append(list, item)
+	}
+	if err := rows.Err(); err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "Could not load results.")
+		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"results": list})
 }
@@ -361,6 +460,11 @@ func (s *Server) handleTypingCurrent(w http.ResponseWriter, r *http.Request, ses
 	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", "Could not load typing.")
+		return
+	}
+	s.settleTypingSession(r.Context(), item.ID, item.StartedAt, item.DurationMinutes, &item.EndedAt)
+	if item.EndedAt != "" {
+		writeJSON(w, http.StatusOK, map[string]any{"active": false})
 		return
 	}
 	item.Allowed = allowed == 1
@@ -394,18 +498,18 @@ func (s *Server) handleTypingResult(w http.ResponseWriter, r *http.Request, sess
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	if req.Correct < 0 || req.Errors < 0 || req.ElapsedMS <= 0 {
-		writeError(w, http.StatusBadRequest, "invalid_result", "Typing result is invalid.")
-		return
-	}
 	classID := s.sessionClassID(r.Context(), sess)
 	var (
 		sessionClass int64
 		snapshot     []byte
+		allowed      int
+		startedAt    string
+		duration     int
 	)
 	err := s.db.QueryRowContext(r.Context(),
-		`SELECT class_id, snapshot_json FROM typing_session WHERE id = ? AND ended_at IS NULL`, req.SessionID,
-	).Scan(&sessionClass, &snapshot)
+		`SELECT class_id, snapshot_json, allowed, COALESCE(started_at, ''), duration_minutes
+		   FROM typing_session WHERE id = ? AND ended_at IS NULL`, req.SessionID,
+	).Scan(&sessionClass, &snapshot, &allowed, &startedAt, &duration)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && sessionClass != classID) {
 		writeError(w, http.StatusNotFound, "session_not_found", "Typing session not found.")
 		return
@@ -414,10 +518,42 @@ func (s *Server) handleTypingResult(w http.ResponseWriter, r *http.Request, sess
 		writeError(w, http.StatusInternalServerError, "internal_error", "Could not save the result.")
 		return
 	}
+	if typingExpired(startedAt, duration) {
+		writeError(w, http.StatusConflict, "typing_expired", "Typing time is over.")
+		return
+	}
+	if allowed != 1 {
+		writeError(w, http.StatusForbidden, "typing_locked", "Typing is locked by the teacher.")
+		return
+	}
 	var article typingArticleInfo
 	_ = json.Unmarshal(snapshot, &article)
-	minutes := float64(req.ElapsedMS) / 60000
-	units := float64(req.Correct)
+	target := []rune(article.Body)
+	typed := []rune(req.Text)
+	if len(typed) > len(target) {
+		writeError(w, http.StatusBadRequest, "invalid_result", "Typing result is invalid.")
+		return
+	}
+	correct, wrong := 0, 0
+	for index, char := range typed {
+		if char == target[index] {
+			correct++
+		} else {
+			wrong++
+		}
+	}
+	elapsed := duration * 60000
+	if start, err := time.Parse(time.RFC3339, startedAt); err == nil {
+		elapsed = int(time.Since(start).Milliseconds())
+	}
+	if elapsed < 1000 {
+		elapsed = 1000
+	}
+	if maximum := duration * 60000; elapsed > maximum {
+		elapsed = maximum
+	}
+	minutes := float64(elapsed) / 60000
+	units := float64(correct)
 	if article.Language != "zh" {
 		units = units / 5
 	}
@@ -426,15 +562,25 @@ func (s *Server) handleTypingResult(w http.ResponseWriter, r *http.Request, sess
 		wpm = math.Round(units/minutes*10) / 10
 	}
 	stamp := now()
-	if _, err := s.db.ExecContext(r.Context(),
+	result, err := s.db.ExecContext(r.Context(),
 		`INSERT INTO typing_result(session_id, student_id, wpm, correct, errors, elapsed_ms, submitted_at)
 		 VALUES (?, ?, ?, ?, ?, ?, ?)
-		 ON CONFLICT(session_id, student_id) DO UPDATE SET
-		   wpm = excluded.wpm, correct = excluded.correct, errors = excluded.errors,
-		   elapsed_ms = excluded.elapsed_ms, submitted_at = excluded.submitted_at`,
-		req.SessionID, sess.StudentID, wpm, req.Correct, req.Errors, req.ElapsedMS, stamp,
-	); err != nil {
+		 ON CONFLICT(session_id, student_id) DO NOTHING`,
+		req.SessionID, sess.StudentID, wpm, correct, wrong, elapsed, stamp,
+	)
+	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", "Could not save the result.")
+		return
+	}
+	if rows, _ := result.RowsAffected(); rows == 0 {
+		var (
+			existingWPM float64
+			existingAt  string
+		)
+		_ = s.db.QueryRowContext(r.Context(),
+			`SELECT wpm, submitted_at FROM typing_result WHERE session_id = ? AND student_id = ?`,
+			req.SessionID, sess.StudentID).Scan(&existingWPM, &existingAt)
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "wpm": existingWPM, "submittedAt": existingAt})
 		return
 	}
 	s.publish(r.Context(), "typing.result", map[string]any{"sessionId": req.SessionID, "studentId": sess.StudentID, "wpm": wpm})

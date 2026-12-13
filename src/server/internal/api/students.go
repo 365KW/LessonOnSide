@@ -54,6 +54,11 @@ func (s *Server) handleStudents(w http.ResponseWriter, r *http.Request, sess ses
 		}
 		students = append(students, item)
 	}
+	if err := rows.Err(); err != nil {
+		slog.Error("iterate students", "error", err)
+		writeError(w, http.StatusInternalServerError, "internal_error", "Could not load the student list.")
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"students": students})
 }
 

@@ -1,7 +1,7 @@
 import { App as AntApp, Badge, Button, Empty, Input } from 'antd';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiMessage } from '../../../shared/errors';
-import { formatFileSize, formatTime, readFileBase64 } from '../../../shared/format';
+import { downloadBlob, formatFileSize, formatTime, readFileBase64 } from '../../../shared/format';
 import { AttachIcon, CloseIcon, SendIcon } from '../../../shared/icons';
 import { useI18n } from '../../../shared/i18n';
 import { API } from '../api';
@@ -29,14 +29,19 @@ export default function MessagesPage() {
 
   async function openThread(studentId: number) {
     useTeacherStore.setState({ activeThread: studentId });
+    const stillActive = () => Number(useTeacherStore.getState().activeThread) === Number(studentId);
     try {
       const data = await API.messages(studentId);
-      useTeacherStore.setState({
+      if (!stillActive()) return;
+      useTeacherStore.setState((state) => ({
         chatMessages: Array.isArray(data.messages) ? data.messages : [],
         chatMutedUntil: data.mutedUntil || '',
-        chatStudentName: (data.student && data.student.name) || ''
-      });
+        chatStudentName: (data.student && data.student.name) || '',
+        messageThreads: state.messageThreads.map((item: any) =>
+          Number(item.studentId) === Number(studentId) ? { ...item, unread: 0 } : item)
+      }));
     } catch (err: any) {
+      if (!stillActive()) return;
       message.error(apiMessage(err, t, API.base()));
       useTeacherStore.setState({ chatMessages: [] });
     }
@@ -48,7 +53,9 @@ export default function MessagesPage() {
       const list = Array.isArray(data.threads) ? data.threads : [];
       useTeacherStore.setState({ messageThreads: list });
       const current = useTeacherStore.getState().activeThread;
-      const next = current || (list.length ? list[0].studentId : 0);
+      const next = list.some((item: any) => Number(item.studentId) === Number(current))
+        ? current
+        : (list.length ? list[0].studentId : 0);
       if (next) await openThread(next);
     } catch (err: any) {
       message.error(apiMessage(err, t, API.base()));
@@ -70,6 +77,10 @@ export default function MessagesPage() {
     try {
       const payload: any = { studentId: activeThread, body: text.trim() };
       if (file) {
+        if (file.size > 5 * 1024 * 1024) {
+          message.error('Attachment must be under 5 MB.');
+          return;
+        }
         payload.attachmentName = file.name;
         payload.attachmentData = await readFileBase64(file);
       }
@@ -96,17 +107,14 @@ export default function MessagesPage() {
     }
   }
 
-  async function downloadAttachment(id: number) {
+  async function downloadAttachment(id: number, filename: string) {
     try {
       const res = await fetch(`${API.base()}/api/messages/${id}/attachment`, { headers: { Authorization: `Bearer ${API.token}` } });
-      if (!res.ok) throw new Error('HTTP ' + res.status);
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = '';
-      link.click();
-      URL.revokeObjectURL(url);
+      if (!res.ok) {
+        message.error(`HTTP ${res.status}`);
+        return;
+      }
+      downloadBlob(await res.blob(), filename || 'attachment');
     } catch (err: any) {
       message.error(apiMessage(err, t, API.base()));
     }
@@ -151,7 +159,7 @@ export default function MessagesPage() {
               <div className={`msg ${item.from === 'teacher' ? 'teacher' : 'student'}`} key={item.id}>
                 {item.body}
                 {item.attachmentName ? (
-                  <button type="button" className="msg-file" onClick={() => downloadAttachment(item.id)}>{item.attachmentName}</button>
+                  <button type="button" className="msg-file" onClick={() => downloadAttachment(item.id, item.attachmentName)}>{item.attachmentName}</button>
                 ) : null}
                 {item.createdAt ? <span className="msg-time">{formatTime(item.createdAt)}</span> : null}
               </div>

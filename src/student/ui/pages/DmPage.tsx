@@ -2,7 +2,7 @@ import { Input } from 'antd';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { apiMessage } from '../../../shared/errors';
-import { formatFileSize, formatTime, readFileBase64 } from '../../../shared/format';
+import { downloadBlob, formatFileSize, formatTime, readFileBase64 } from '../../../shared/format';
 import { AttachIcon, CloseIcon, SendIcon } from '../../../shared/icons';
 import { useI18n } from '../../../shared/i18n';
 import { API } from '../api';
@@ -18,9 +18,16 @@ export default function DmPage() {
   const [text, setText] = useState('');
   const [note, setNote] = useState('');
   const [file, setFile] = useState<File | null>(null);
+  const [now, setNow] = useState(Date.now());
   const listRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
-  const muted = Boolean(dmMutedUntil && Date.parse(dmMutedUntil) > Date.now());
+  const muted = Boolean(dmMutedUntil && Date.parse(dmMutedUntil) > now);
+
+  useEffect(() => {
+    if (!dmMutedUntil) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 30000);
+    return () => window.clearInterval(timer);
+  }, [dmMutedUntil]);
 
   const openDm = useCallback(async () => {
     try {
@@ -58,6 +65,10 @@ export default function DmPage() {
     try {
       const payload: any = { body: text.trim() };
       if (file) {
+        if (file.size > 5 * 1024 * 1024) {
+          setNote('Attachment must be under 5 MB.');
+          return;
+        }
         payload.attachmentName = file.name;
         payload.attachmentData = await readFileBase64(file);
       }
@@ -71,17 +82,14 @@ export default function DmPage() {
     }
   }
 
-  async function downloadAttachment(id: number) {
+  async function downloadAttachment(id: number, filename: string) {
     try {
       const res = await fetch(`${API.base()}/api/messages/${id}/attachment`, { headers: { Authorization: `Bearer ${API.token}` } });
-      if (!res.ok) throw new Error('HTTP ' + res.status);
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = '';
-      link.click();
-      URL.revokeObjectURL(url);
+      if (!res.ok) {
+        setNote(`HTTP ${res.status}`);
+        return;
+      }
+      downloadBlob(await res.blob(), filename || 'attachment');
     } catch (err: any) {
       setNote(apiMessage(err, t, API.base()));
     }
@@ -104,11 +112,11 @@ export default function DmPage() {
             <div className={`dm-msg ${item.from === 'student' ? 'me' : 'teacher'}`} key={item.id}>
               {item.body}
               {item.attachmentName ? (
-                <button type="button" className="msg-file" onClick={() => downloadAttachment(item.id)}>{item.attachmentName}</button>
+                <button type="button" className="msg-file" onClick={() => downloadAttachment(item.id, item.attachmentName)}>{item.attachmentName}</button>
               ) : null}
               {item.createdAt ? <span className="dm-msg-time">{formatTime(item.createdAt)}</span> : null}
             </div>
-          )) : <div className="dm-empty">No messages yet.</div>}
+          )) : <div className="dm-empty">{t('No messages yet.')}</div>}
         </div>
         {file ? (
           <div className="compose-file">
@@ -122,7 +130,7 @@ export default function DmPage() {
           <button className="dm-attach" type="button" onClick={() => fileRef.current?.click()} aria-label={t('Attach file')} title={t('Attach file')}>
             <AttachIcon />
           </button>
-          <Input disabled={muted} value={text} onChange={(event) => setText(event.target.value)} onPressEnter={send} placeholder="Message" autoComplete="off" />
+          <Input disabled={muted} value={text} onChange={(event) => setText(event.target.value)} onPressEnter={send} placeholder={t('Message')} autoComplete="off" />
           <button className="dm-send" type="button" disabled={muted} onClick={send} aria-label={t('Send')}>
             <SendIcon />
           </button>

@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"log/slog"
+	"mime"
 	"net/http"
 	"strconv"
 	"strings"
@@ -112,8 +113,10 @@ func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request, sess ses
 	}
 
 	rows, err := s.db.QueryContext(r.Context(),
-		`SELECT id, sender_role, body, attachment_name, created_at, read_at
-		   FROM message WHERE student_id = ? ORDER BY id LIMIT 500`, studentID)
+		`SELECT id, sender_role, body, attachment_name, created_at, read_at FROM (
+		   SELECT id, sender_role, body, attachment_name, created_at, read_at
+		     FROM message WHERE student_id = ? ORDER BY id DESC LIMIT 500
+		 ) ORDER BY id`, studentID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", "Could not load messages.")
 		return
@@ -132,18 +135,14 @@ func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request, sess ses
 		item.Read = readAt.Valid
 		list = append(list, item)
 	}
-	var muted sql.NullString
-	_ = s.db.QueryRowContext(r.Context(), `SELECT until FROM mute WHERE student_id = ?`, studentID).Scan(&muted)
-	mutedUntil := ""
-	if muted.Valid && muted.String != "" {
-		if parsed, err := time.Parse(time.RFC3339, muted.String); err == nil && parsed.After(time.Now().UTC()) {
-			mutedUntil = muted.String
-		}
+	if err := rows.Err(); err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "Could not load messages.")
+		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"student":    map[string]any{"id": studentID, "name": name},
 		"messages":   list,
-		"mutedUntil": mutedUntil,
+		"mutedUntil": s.mutedUntil(r.Context(), studentID),
 	})
 }
 
@@ -176,12 +175,16 @@ func (s *Server) listMessageThreads(w http.ResponseWriter, r *http.Request, clas
 		}
 		threads = append(threads, item)
 	}
+	if err := rows.Err(); err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "Could not load threads.")
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"threads": threads})
 }
 
 func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request, sess session) {
 	var req sendMessageRequest
-	if !decodeJSON(w, r, &req) {
+	if !decodeJSONLimit(w, r, &req, 8<<20) {
 		return
 	}
 	body := strings.TrimSpace(req.Body)
@@ -197,6 +200,8 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request, sess sessio
 		if attachmentName == "" {
 			attachmentName = "attachment"
 		}
+	} else {
+		attachmentName = ""
 	}
 	if len([]rune(attachmentName)) > 200 {
 		writeError(w, http.StatusBadRequest, "invalid_attachment", "Attachment name is too long.")
@@ -279,7 +284,7 @@ func (s *Server) handleMessageAttachment(w http.ResponseWriter, r *http.Request,
 	err := s.db.QueryRowContext(r.Context(),
 		`SELECT student_id, attachment_name, attachment_data FROM message WHERE id = ?`, id,
 	).Scan(&studentID, &name, &data)
-	if errors.Is(err, sql.ErrNoRows) || len(data) == 0 {
+	if errors.Is(err, sql.ErrNoRows) {
 		writeError(w, http.StatusNotFound, "attachment_not_found", "Attachment not found.")
 		return
 	}
@@ -287,12 +292,17 @@ func (s *Server) handleMessageAttachment(w http.ResponseWriter, r *http.Request,
 		writeError(w, http.StatusInternalServerError, "internal_error", "Could not load the attachment.")
 		return
 	}
+	if len(data) == 0 {
+		writeError(w, http.StatusNotFound, "attachment_not_found", "Attachment not found.")
+		return
+	}
 	if sess.Role == "student" && sess.StudentID != studentID {
 		writeError(w, http.StatusNotFound, "attachment_not_found", "Attachment not found.")
 		return
 	}
+	disposition := mime.FormatMediaType("attachment", map[string]string{"filename": name})
 	w.Header().Set("Content-Type", "application/octet-stream")
-	w.Header().Set("Content-Disposition", `attachment; filename="`+strings.ReplaceAll(name, `"`, `'`)+`"`)
+	w.Header().Set("Content-Disposition", disposition)
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(data)
 }

@@ -1,18 +1,10 @@
-import type { ApiError } from '../../shared/errors';
+import { createApiClient } from '../../shared/client';
 import { useStudentStore } from './store';
 
-const TOKEN_KEY = 'los-student-token-v1';
-let token = '';
 let sessionBase = '';
 
 export function setSessionBase(value: string) { sessionBase = value; }
 export function getSessionBase() { return sessionBase; }
-
-export function apiBase() {
-  const raw = String(useStudentStore.getState().teacherIp || '127.0.0.1').trim().replace(/\/+$/, '');
-  if (/^https?:\/\//i.test(raw)) return raw;
-  return raw.includes(':') ? `http://${raw}` : `http://${raw}:8787`;
-}
 
 export function teacherBase(raw: string) {
   const value = raw.trim().replace(/\/+$/, '');
@@ -21,48 +13,24 @@ export function teacherBase(raw: string) {
   return value.includes(':') ? `http://${value}` : `http://${value}:8787`;
 }
 
-async function request<T = any>(path: string, options: { method?: string; body?: unknown; timeout?: number } = {}): Promise<T> {
-  const { method = 'GET', body, timeout = 5000 } = options;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeout);
-  try {
-    const headers: Record<string, string> = {};
-    if (body !== undefined) headers['Content-Type'] = 'application/json';
-    if (token) headers.Authorization = `Bearer ${token}`;
-    const res = await fetch(apiBase() + path, {
-      method,
-      headers,
-      body: body === undefined ? undefined : JSON.stringify(body),
-      signal: controller.signal
-    });
-    const data = await res.json().catch(() => null);
-    if (!res.ok) {
-      const error = new Error((data && data.error && data.error.message) || `Request failed (${res.status})`) as ApiError;
-      error.code = (data && data.error && data.error.code) || '';
-      error.status = res.status;
-      throw error;
-    }
-    return data;
-  } finally {
-    clearTimeout(timer);
-  }
+export function apiBase() {
+  return teacherBase(useStudentStore.getState().teacherIp || '127.0.0.1');
 }
 
-export const API = {
-  get token() { return token; },
+const client = createApiClient({
   base: apiBase,
-  request,
-  restore() {
-    try { token = sessionStorage.getItem(TOKEN_KEY) || ''; } catch (_) { token = ''; }
-  },
-  store(value: string) {
-    token = value;
-    try { sessionStorage.setItem(TOKEN_KEY, value); } catch (_) {}
-  },
-  clear() {
-    token = '';
-    try { sessionStorage.removeItem(TOKEN_KEY); } catch (_) {}
-  },
+  tokenKey: 'los-student-token-v1',
+  onUnauthorized: () => window.dispatchEvent(new Event('los:session-expired'))
+});
+const request = client.request;
+
+export const API = {
+  get token() { return client.token; },
+  base: apiBase,
+  request: client.request,
+  restore: client.restore,
+  store: client.store,
+  clear: client.clear,
   status() { return request('/api/status'); },
   login(name: string, password: string, device: any) {
     return request('/api/auth/login', {

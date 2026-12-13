@@ -7,6 +7,7 @@ import { HashRouter } from 'react-router-dom';
 import { I18nProvider, useI18n } from '../../shared/i18n';
 import { appTheme } from '../../shared/theme';
 import App from './App';
+import { initApiBase } from './api';
 import './styles.css';
 
 function Root() {
@@ -22,10 +23,12 @@ function Root() {
   );
 }
 
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <I18nProvider>
-      <Root />
-    </I18nProvider>
-  </StrictMode>
-);
+initApiBase().finally(() => {
+  createRoot(document.getElementById('root')!).render(
+    <StrictMode>
+      <I18nProvider>
+        <Root />
+      </I18nProvider>
+    </StrictMode>
+  );
+});

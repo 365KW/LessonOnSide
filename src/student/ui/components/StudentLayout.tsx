@@ -1,13 +1,15 @@
 import { App as AntApp, Tooltip } from 'antd';
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { ChatIcon, GearIcon, GridIcon, LogoutIcon, RefreshIcon, UserIcon } from '../../../shared/icons';
 import { apiMessage } from '../../../shared/errors';
 import { useI18n } from '../../../shared/i18n';
 import { API, setSessionBase } from '../api';
+import { loadQuickResponse } from '../quickResponse';
 import { loadClassroom } from '../classroom';
 import { useLosRefresh, useStudentEvents } from '../events';
 import { useStudentStore } from '../store';
+import QuickResponseCard from './QuickResponseCard';
 import SettingsModal from './SettingsModal';
 
 const WORKSPACE = ['/guide', '/testing', '/typing', '/dm'];
@@ -29,10 +31,12 @@ export default function StudentLayout() {
   const displayName = user.name || 'Student';
 
   useStudentEvents(true);
+  useEffect(() => { loadQuickResponse(); }, []);
   useLosRefresh(useCallback((type) => {
     if (type === 'message.new' && !location.pathname.startsWith('/dm')) {
       useStudentStore.setState({ dmUnread: useStudentStore.getState().dmUnread + 1 });
     }
+    if (type.startsWith('quick-response')) loadQuickResponse();
   }, [location.pathname]));
 
   async function refresh() {
@@ -42,7 +46,7 @@ export default function StudentLayout() {
       await loadClassroom();
       message.success(t('Updated.'));
     } catch (err: any) {
-      message.error(apiMessage(err, t, API.base(), 'ui.auth.login_invalid_student'));
+      message.error(apiMessage(err, t, API.base(), 'Wrong student name or password.'));
     } finally {
       setRefreshing(false);
     }
@@ -72,7 +76,7 @@ export default function StudentLayout() {
           <div className="topbar-right">
             <span className={`class-pill${loggedIn && lessonActive ? ' open' : ''}`} title={t('Current class. Ask the teacher if this is wrong; students cannot change it.')}>
               <GridIcon width={15} height={15} />
-              <span>{loggedIn ? `${user.cls || t('ui.label.class')} · ${t(lessonActive ? 'Open' : 'Closed')}` : 'LessonOnSide'}</span>
+              <span>{loggedIn ? `${user.cls || t('Class')} · ${t(lessonActive ? 'Lesson open' : 'Lesson closed')}` : 'LessonOnSide'}</span>
               <i className="class-dot" />
             </span>
             <button className="topbar-icon" type="button" onClick={refresh} disabled={refreshing} title={t('Refresh')} aria-label={t('Refresh')}>
@@ -118,6 +122,7 @@ export default function StudentLayout() {
         </div>
       )}
 
+      <QuickResponseCard />
       <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
     </div>
   );

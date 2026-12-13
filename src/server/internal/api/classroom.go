@@ -80,13 +80,6 @@ func (s *Server) readSetting(ctx context.Context, key string, fallback int) int 
 	return n
 }
 
-func (s *Server) writeSetting(ctx context.Context, key string, value int) error {
-	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO app_setting(key, value) VALUES (?, ?)
-		 ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, strconv.Itoa(value))
-	return err
-}
-
 func (s *Server) readStringSetting(ctx context.Context, key string) string {
 	var value string
 	if err := s.db.QueryRowContext(ctx,
@@ -381,8 +374,6 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 			"name": state.Class.Name,
 		},
 		"lessonActive": state.LessonActive,
-		"lessonTopic":  state.LessonTopic,
-		"updatedAt":    state.UpdatedAt,
 	})
 }
 
@@ -420,6 +411,7 @@ func (s *Server) handleUpdateClassroom(w http.ResponseWriter, r *http.Request, s
 	}
 
 	next := st.Class
+	classChanged := false
 	if req.ClassID != nil || req.ClassName != nil {
 		var (
 			id   int64
@@ -446,53 +438,92 @@ func (s *Server) handleUpdateClassroom(w http.ResponseWriter, r *http.Request, s
 		}
 		if id != st.Class.ID {
 			next = classInfo{ID: id, Name: name}
-			// A different class always starts closed; old student sessions
-			// must sign in again against the new class roster.
-			if _, err := s.db.ExecContext(r.Context(),
-				`DELETE FROM session WHERE role = 'student'`); err != nil {
-				slog.Error("clear student sessions", "error", err)
-			}
-			st.LessonActive = false
-			if err := s.writeStringSetting(r.Context(), "lesson_started_at", ""); err != nil {
-				slog.Error("clear lesson start", "error", err)
-			}
+			classChanged = true
 		}
 	}
 	if req.LessonTopic != nil {
 		st.LessonTopic = strings.TrimSpace(*req.LessonTopic)
 	}
-	if req.SeatCount != nil {
-		if *req.SeatCount < 1 || *req.SeatCount > 60 {
-			writeError(w, http.StatusBadRequest, "invalid_seat_count", "Seat count must be between 1 and 60.")
+	if req.SeatCount != nil && (*req.SeatCount < 1 || *req.SeatCount > 60) {
+		writeError(w, http.StatusBadRequest, "invalid_seat_count", "Seat count must be between 1 and 60.")
+		return
+	}
+	if req.SeatColumns != nil && (*req.SeatColumns < 1 || *req.SeatColumns > 20) {
+		writeError(w, http.StatusBadRequest, "invalid_seat_columns", "Seat columns must be between 1 and 20.")
+		return
+	}
+	if req.SeatCount != nil && *req.SeatCount < st.SeatCount {
+		var seated int
+		if err := s.db.QueryRowContext(r.Context(),
+			`SELECT COUNT(*) FROM student WHERE seat_no > ?`, *req.SeatCount).Scan(&seated); err != nil {
+			writeError(w, http.StatusInternalServerError, "internal_error", "Could not save the seat count.")
 			return
 		}
-		if err := s.writeSetting(r.Context(), "seat_count", *req.SeatCount); err != nil {
-			slog.Error("save seat count", "error", err)
+		if seated > 0 {
+			writeError(w, http.StatusConflict, "seat_in_use",
+				"Students still sit on the removed seats. Move them to another class or seat first.")
+			return
+		}
+	}
+
+	tx, err := s.db.BeginTx(r.Context(), nil)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "Could not save the classroom.")
+		return
+	}
+	defer tx.Rollback()
+
+	if classChanged {
+		// A different class always starts closed; old student sessions
+		// must sign in again against the new class roster.
+		if _, err := tx.ExecContext(r.Context(), `DELETE FROM session WHERE role = 'student'`); err != nil {
+			slog.Error("clear student sessions", "error", err)
+			writeError(w, http.StatusInternalServerError, "internal_error", "Could not switch the class.")
+			return
+		}
+		if _, err := tx.ExecContext(r.Context(),
+			`DELETE FROM app_setting WHERE key = 'lesson_started_at'`); err != nil {
+			writeError(w, http.StatusInternalServerError, "internal_error", "Could not switch the class.")
+			return
+		}
+		st.LessonActive = false
+	}
+	saveSetting := func(key string, value int) error {
+		_, err := tx.ExecContext(r.Context(),
+			`INSERT INTO app_setting(key, value) VALUES (?, ?)
+			 ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, strconv.Itoa(value))
+		return err
+	}
+	if req.SeatCount != nil {
+		if err := saveSetting("seat_count", *req.SeatCount); err != nil {
 			writeError(w, http.StatusInternalServerError, "internal_error", "Could not save the seat count.")
 			return
 		}
 		st.SeatCount = *req.SeatCount
 	}
 	if req.SeatColumns != nil {
-		if *req.SeatColumns < 1 || *req.SeatColumns > 20 {
-			writeError(w, http.StatusBadRequest, "invalid_seat_columns", "Seat columns must be between 1 and 20.")
-			return
-		}
-		if err := s.writeSetting(r.Context(), "seat_columns", *req.SeatColumns); err != nil {
-			slog.Error("save seat columns", "error", err)
+		if err := saveSetting("seat_columns", *req.SeatColumns); err != nil {
 			writeError(w, http.StatusInternalServerError, "internal_error", "Could not save the seat layout.")
 			return
 		}
 		st.SeatColumns = *req.SeatColumns
 	}
 
-	if _, err := s.db.ExecContext(r.Context(),
+	if _, err := tx.ExecContext(r.Context(),
 		`UPDATE classroom_state SET class_id = ?, lesson_topic = ?, lesson_active = ?, updated_at = ? WHERE id = 1`,
 		next.ID, st.LessonTopic, boolInt(st.LessonActive), now(),
 	); err != nil {
 		slog.Error("update classroom", "error", err)
 		writeError(w, http.StatusInternalServerError, "internal_error", "Could not save the classroom.")
 		return
+	}
+	if err := tx.Commit(); err != nil {
+		slog.Error("commit classroom", "error", err)
+		writeError(w, http.StatusInternalServerError, "internal_error", "Could not save the classroom.")
+		return
+	}
+	if classChanged {
+		s.endLiveActivities(r.Context(), st.Class.ID)
 	}
 
 	s.publish(r.Context(), "classroom.updated", map[string]any{
@@ -547,6 +578,9 @@ func (s *Server) setLessonActive(w http.ResponseWriter, r *http.Request, sess se
 			writeError(w, http.StatusInternalServerError, "internal_error", "Could not change the lesson state.")
 			return
 		}
+		if !active {
+			s.endLiveActivities(r.Context(), st.Class.ID)
+		}
 		typeName := "lesson.ended"
 		if active {
 			typeName = "lesson.started"
@@ -568,6 +602,25 @@ func (s *Server) respondClassroom(w http.ResponseWriter, r *http.Request, sess s
 		return
 	}
 	writeJSON(w, http.StatusOK, snap)
+}
+
+func (s *Server) endLiveActivities(ctx context.Context, classID int64) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT id FROM quick_response WHERE class_id = ? AND status = 'live'`, classID)
+	if err == nil {
+		var ids []int64
+		for rows.Next() {
+			var id int64
+			if rows.Scan(&id) == nil {
+				ids = append(ids, id)
+			}
+		}
+		rows.Close()
+		for _, id := range ids {
+			s.finishQuickResponse(ctx, id)
+		}
+	}
+	s.endLiveTyping(ctx, classID)
 }
 
 func requireTeacher(w http.ResponseWriter, sess session) bool {

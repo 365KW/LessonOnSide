@@ -39,8 +39,13 @@ func (s *Server) verifyMachine(ctx context.Context, hostname, fingerprint string
 		return machineLookup{}, "missing_machine",
 			"Open the desktop app on the classroom computer and try again.", nil
 	}
-	if len(fingerprint) > 128 {
+	if len(fingerprint) > 128 || len(previous) > 10 {
 		return machineLookup{}, "invalid_machine", "Computer fingerprint is invalid.", nil
+	}
+	for _, old := range previous {
+		if len(strings.TrimSpace(old)) > 128 {
+			return machineLookup{}, "invalid_machine", "Computer fingerprint is invalid.", nil
+		}
 	}
 
 	m, err := s.machineByHostname(ctx, hostname)
@@ -117,7 +122,7 @@ func (s *Server) handleSetMachineHostname(w http.ResponseWriter, r *http.Request
 	if !requireTeacher(w, sess) {
 		return
 	}
-	seat, ok := seatPath(w, r)
+	seat, ok := s.seatPath(r.Context(), w, r)
 	if !ok {
 		return
 	}
@@ -190,8 +195,8 @@ func (s *Server) handleBulkMachineHostnames(w http.ResponseWriter, r *http.Reque
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	if len(req.Hostnames) == 0 || len(req.Hostnames) > 60 {
-		writeError(w, http.StatusBadRequest, "invalid_roster", "Provide 1 to 60 computer names.")
+	if limit := s.readSeatCount(r.Context()); len(req.Hostnames) == 0 || len(req.Hostnames) > limit {
+		writeError(w, http.StatusBadRequest, "invalid_roster", "Provide 1 to "+strconv.Itoa(limit)+" computer names.")
 		return
 	}
 	seen := make(map[string]int, len(req.Hostnames))
@@ -222,18 +227,27 @@ func (s *Server) handleBulkMachineHostnames(w http.ResponseWriter, r *http.Reque
 	defer tx.Rollback()
 
 	for index, value := range req.Hostnames {
-		seat := index + 1
 		hostname := strings.TrimSpace(value)
 		if _, err := tx.ExecContext(r.Context(),
 			`UPDATE machine_identity
-			    SET hostname = ?,
+			    SET hostname = '',
 			        fingerprint = CASE WHEN lower(hostname) <> lower(?) THEN NULL ELSE fingerprint END,
 			        fingerprint_updated_at = CASE WHEN lower(hostname) <> lower(?) THEN NULL ELSE fingerprint_updated_at END
 			  WHERE seat_no = ?`,
-			hostname, hostname, hostname, seat,
+			hostname, hostname, index+1,
 		); err != nil {
-			slog.Error("bulk hostname update", "error", err)
+			slog.Error("bulk hostname clear", "error", err)
 			writeError(w, http.StatusInternalServerError, "internal_error", "Could not save the computer roster.")
+			return
+		}
+	}
+	for index, value := range req.Hostnames {
+		if _, err := tx.ExecContext(r.Context(),
+			`UPDATE machine_identity SET hostname = ? WHERE seat_no = ?`,
+			strings.TrimSpace(value), index+1,
+		); err != nil {
+			slog.Error("bulk hostname assign", "error", err)
+			writeError(w, http.StatusConflict, "hostname_taken", "Computer names must be unique.")
 			return
 		}
 	}
@@ -250,7 +264,7 @@ func (s *Server) handleResetMachineFingerprint(w http.ResponseWriter, r *http.Re
 	if !requireTeacher(w, sess) {
 		return
 	}
-	seat, ok := seatPath(w, r)
+	seat, ok := s.seatPath(r.Context(), w, r)
 	if !ok {
 		return
 	}
@@ -305,13 +319,18 @@ func (s *Server) handleMachines(w http.ResponseWriter, r *http.Request, sess ses
 		}
 		machines = append(machines, item)
 	}
+	if err := rows.Err(); err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "Could not load the machines.")
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"machines": machines})
 }
 
-func seatPath(w http.ResponseWriter, r *http.Request) (int, bool) {
+func (s *Server) seatPath(ctx context.Context, w http.ResponseWriter, r *http.Request) (int, bool) {
 	seat, err := strconv.Atoi(r.PathValue("seat"))
-	if err != nil || seat < 1 || seat > 60 {
-		writeError(w, http.StatusBadRequest, "invalid_seat", "Seat must be between 1 and 60.")
+	limit := s.readSeatCount(ctx)
+	if err != nil || seat < 1 || seat > limit {
+		writeError(w, http.StatusBadRequest, "invalid_seat", "Seat must be between 1 and "+strconv.Itoa(limit)+".")
 		return 0, false
 	}
 	return seat, true

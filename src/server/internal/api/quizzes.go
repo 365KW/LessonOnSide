@@ -62,7 +62,7 @@ func validateQuizModules(raw json.RawMessage) error {
 		case "choice":
 			options, _ := module["options"].([]any)
 			correct, ok := module["correct"].(float64)
-			if len(options) < 2 || !ok || int(correct) < 0 || int(correct) >= len(options) {
+			if len(options) < 2 || !ok || correct != float64(int(correct)) || int(correct) < 0 || int(correct) >= len(options) {
 				return fmt.Errorf("question %d needs two options and a valid correct option", index+1)
 			}
 		case "multi":
@@ -73,7 +73,7 @@ func validateQuizModules(raw json.RawMessage) error {
 			}
 			for _, value := range correct {
 				n, ok := value.(float64)
-				if !ok || int(n) < 0 || int(n) >= len(options) {
+				if !ok || n != float64(int(n)) || int(n) < 0 || int(n) >= len(options) {
 					return fmt.Errorf("question %d has an invalid correct option", index+1)
 				}
 			}
@@ -191,6 +191,69 @@ func (s *Server) handleCreateQuiz(w http.ResponseWriter, r *http.Request, sess s
 	}
 	id, _ := result.LastInsertId()
 	writeJSON(w, http.StatusOK, quizInfo{ID: id, Title: title, Status: "draft", Version: 1, Modules: req.Modules, UpdatedAt: stamp})
+}
+
+type quizResultItem struct {
+	AssignmentID int64  `json:"assignmentId"`
+	Title        string `json:"title"`
+	AssignedAt   string `json:"assignedAt"`
+	StudentID    int64  `json:"studentId"`
+	StudentName  string `json:"studentName"`
+	Seat         int    `json:"seat"`
+	ModuleCount  int    `json:"moduleCount"`
+	Score        *int   `json:"score,omitempty"`
+	SubmittedAt  string `json:"submittedAt"`
+}
+
+func (s *Server) handleQuizResults(w http.ResponseWriter, r *http.Request, sess session) {
+	if !requireTeacher(w, sess) {
+		return
+	}
+	id, ok := pathID(r, "id")
+	if !ok {
+		writeError(w, http.StatusBadRequest, "invalid_quiz", "Testing id is invalid.")
+		return
+	}
+	rows, err := s.db.QueryContext(r.Context(),
+		`SELECT qa.id, qa.title, qa.assigned_at, st.id, st.name, st.seat_no,
+		        qr.score, COALESCE(qr.submitted_at, ''), qa.snapshot_json
+		   FROM quiz_assignment qa
+		   JOIN student st ON st.id = qa.student_id OR (qa.student_id IS NULL AND st.class_id = qa.class_id)
+		   LEFT JOIN quiz_result qr ON qr.assignment_id = qa.id AND qr.student_id = st.id
+		  WHERE qa.quiz_id = ?
+		  ORDER BY qa.id DESC, st.seat_no`, id)
+	if err != nil {
+		slog.Error("list quiz results", "error", err)
+		writeError(w, http.StatusInternalServerError, "internal_error", "Could not load results.")
+		return
+	}
+	defer rows.Close()
+	list := make([]quizResultItem, 0, 16)
+	for rows.Next() {
+		var (
+			item     quizResultItem
+			score    sql.NullInt64
+			snapshot []byte
+		)
+		if err := rows.Scan(&item.AssignmentID, &item.Title, &item.AssignedAt, &item.StudentID,
+			&item.StudentName, &item.Seat, &score, &item.SubmittedAt, &snapshot); err != nil {
+			writeError(w, http.StatusInternalServerError, "internal_error", "Could not load results.")
+			return
+		}
+		if score.Valid {
+			value := int(score.Int64)
+			item.Score = &value
+		}
+		var modules []any
+		_ = json.Unmarshal(snapshot, &modules)
+		item.ModuleCount = len(modules)
+		list = append(list, item)
+	}
+	if err := rows.Err(); err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "Could not load results.")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"results": list})
 }
 
 func (s *Server) handleQuiz(w http.ResponseWriter, r *http.Request, sess session) {
@@ -322,6 +385,10 @@ func (s *Server) handlePublishQuiz(w http.ResponseWriter, r *http.Request, sess 
 	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", "Could not publish testing.")
+		return
+	}
+	if quiz.Status != "draft" {
+		writeError(w, http.StatusConflict, "quiz_locked", "Only draft testing can be published. Clone to a draft.")
 		return
 	}
 	state, err := s.readClassroom(r.Context())
@@ -542,8 +609,11 @@ func (s *Server) handleQuizProgress(w http.ResponseWriter, r *http.Request, sess
 		return
 	}
 	classID := s.sessionClassID(r.Context(), sess)
-	if _, _, err := s.loadStudentQuizAssignment(r.Context(), id, sess.StudentID, classID); err != nil {
+	if _, _, err := s.loadStudentQuizAssignment(r.Context(), id, sess.StudentID, classID); errors.Is(err, sql.ErrNoRows) {
 		writeError(w, http.StatusNotFound, "quiz_not_found", "Testing not found.")
+		return
+	} else if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "Could not save answers.")
 		return
 	}
 	_, _, submittedAt, err := s.quizResult(r.Context(), id, sess.StudentID)
@@ -559,7 +629,8 @@ func (s *Server) handleQuizProgress(w http.ResponseWriter, r *http.Request, sess
 		`INSERT INTO quiz_result(assignment_id, student_id, answers_json, updated_at)
 		 VALUES (?, ?, ?, ?)
 		 ON CONFLICT(assignment_id, student_id) DO UPDATE SET
-		   answers_json = excluded.answers_json, updated_at = excluded.updated_at`,
+		   answers_json = excluded.answers_json, updated_at = excluded.updated_at
+		 WHERE quiz_result.submitted_at IS NULL`,
 		id, sess.StudentID, []byte(req.Answers), now(),
 	); err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", "Could not save answers.")
@@ -637,13 +708,17 @@ func (s *Server) handleQuizSubmit(w http.ResponseWriter, r *http.Request, sess s
 		writeError(w, http.StatusInternalServerError, "internal_error", "Could not submit testing.")
 		return
 	}
-	answers, _, submittedAt, err := s.quizResult(r.Context(), id, sess.StudentID)
+	answers, existingScore, submittedAt, err := s.quizResult(r.Context(), id, sess.StudentID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", "Could not submit testing.")
 		return
 	}
 	if submittedAt != "" {
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "submittedAt": submittedAt})
+		out := map[string]any{"ok": true, "submittedAt": submittedAt}
+		if existingScore.Valid {
+			out["score"] = existingScore.Int64
+		}
+		writeJSON(w, http.StatusOK, out)
 		return
 	}
 	var (

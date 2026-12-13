@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "software",
+  "description": "Software information window.",
+  "windows": ["software"],
+  "permissions": ["core:default"]
+}

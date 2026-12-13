@@ -5,8 +5,11 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
+	"net"
 	"net/http"
+	"net/url"
 	"runtime/debug"
 	"strings"
 	"sync"
@@ -41,8 +44,12 @@ func (l *loginLimiter) allow(key string) bool {
 			kept = append(kept, stamp)
 		}
 	}
-	if len(kept) >= l.limit {
+	if len(kept) == 0 {
+		delete(l.hits, key)
+	} else {
 		l.hits[key] = kept
+	}
+	if len(kept) >= l.limit {
 		return false
 	}
 	l.hits[key] = append(kept, time.Now())
@@ -84,6 +91,7 @@ func (s *Server) routes() {
 	s.mux.Handle("POST /api/enrollment/requests/{id}/approve", s.authed(s.handleApproveEnrollment))
 	s.mux.Handle("POST /api/enrollment/requests/{id}/reject", s.authed(s.handleRejectEnrollment))
 	s.mux.Handle("POST /api/auth/logout", s.authed(s.handleLogout))
+	s.mux.Handle("PUT /api/auth/password", s.authed(s.handleChangePassword))
 	s.mux.Handle("POST /api/codes", s.authed(s.handleCreateCode))
 	s.mux.Handle("POST /api/codes/{id}/revoke", s.authed(s.handleRevokeCode))
 
@@ -91,6 +99,7 @@ func (s *Server) routes() {
 	s.mux.Handle("PUT /api/students/{id}", s.authed(s.handleUpdateStudent))
 	s.mux.Handle("PUT /api/students/{id}/placement", s.authed(s.handleStudentPlacement))
 	s.mux.Handle("DELETE /api/students/{id}", s.authed(s.handleDeleteStudent))
+	s.mux.Handle("DELETE /api/students/{id}/session", s.authed(s.handleReleaseStudentSession))
 	s.mux.Handle("PUT /api/students/{id}/mute", s.authed(s.handleStudentMute))
 	s.mux.Handle("DELETE /api/students/{id}/mute", s.authed(s.handleStudentMute))
 	s.mux.Handle("GET /api/messages", s.authed(s.handleMessages))
@@ -115,6 +124,7 @@ func (s *Server) routes() {
 	s.mux.Handle("GET /api/guides", s.authed(s.handleGuides))
 	s.mux.Handle("POST /api/guides", s.authed(s.handleCreateGuide))
 	s.mux.Handle("GET /api/guides/{id}", s.authed(s.handleGuide))
+	s.mux.Handle("GET /api/guides/results/{id}", s.authed(s.handleGuideResults))
 	s.mux.Handle("PUT /api/guides/{id}", s.authed(s.handleGuide))
 	s.mux.Handle("DELETE /api/guides/{id}", s.authed(s.handleGuide))
 	s.mux.Handle("POST /api/guides/{id}/clone", s.authed(s.handleCloneGuide))
@@ -126,6 +136,7 @@ func (s *Server) routes() {
 	s.mux.Handle("GET /api/quizzes", s.authed(s.handleQuizzes))
 	s.mux.Handle("POST /api/quizzes", s.authed(s.handleCreateQuiz))
 	s.mux.Handle("GET /api/quizzes/{id}", s.authed(s.handleQuiz))
+	s.mux.Handle("GET /api/quizzes/results/{id}", s.authed(s.handleQuizResults))
 	s.mux.Handle("PUT /api/quizzes/{id}", s.authed(s.handleQuiz))
 	s.mux.Handle("DELETE /api/quizzes/{id}", s.authed(s.handleQuiz))
 	s.mux.Handle("POST /api/quizzes/{id}/clone", s.authed(s.handleCloneQuiz))
@@ -201,16 +212,37 @@ func recoverer(next http.Handler) http.Handler {
 
 func cors(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Access-Control-Allow-Origin", "*")
-		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
-		w.Header().Set("Access-Control-Max-Age", "600")
+		if origin := r.Header.Get("Origin"); origin != "" && allowedOrigin(origin) {
+			w.Header().Set("Access-Control-Allow-Origin", origin)
+			w.Header().Set("Vary", "Origin")
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
+			w.Header().Set("Access-Control-Max-Age", "600")
+		}
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+func allowedOrigin(origin string) bool {
+	parsed, err := url.Parse(origin)
+	if err != nil || parsed.Host == "" {
+		return false
+	}
+	switch parsed.Scheme {
+	case "http", "https", "tauri":
+	default:
+		return false
+	}
+	host := strings.ToLower(parsed.Hostname())
+	if host == "localhost" || host == "127.0.0.1" || host == "::1" || host == "tauri.localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && (ip.IsLoopback() || ip.IsPrivate())
 }
 
 // ---------- shared helpers ----------
@@ -241,14 +273,7 @@ func (s *Server) authed(next func(http.ResponseWriter, *http.Request, session)) 
 			writeError(w, http.StatusUnauthorized, "unauthorized", "Missing bearer token.")
 			return
 		}
-		hash := hashToken(token)
-		var sess session
-		err := s.db.QueryRowContext(r.Context(),
-			`SELECT token_hash, role, COALESCE(teacher_id,0), COALESCE(student_id,0),
-			        COALESCE(class_id,0), COALESCE(seat_no,0), machine_label
-			   FROM session WHERE token_hash = ?`, hash,
-		).Scan(&sess.TokenHash, &sess.Role, &sess.TeacherID, &sess.StudentID,
-			&sess.ClassID, &sess.SeatNo, &sess.Machine)
+		sess, err := s.sessionFromToken(r.Context(), token)
 		if errors.Is(err, sql.ErrNoRows) {
 			writeError(w, http.StatusUnauthorized, "unauthorized", "Session expired or not found.")
 			return
@@ -259,7 +284,7 @@ func (s *Server) authed(next func(http.ResponseWriter, *http.Request, session)) 
 			return
 		}
 		if _, err := s.db.ExecContext(r.Context(),
-			`UPDATE session SET last_seen_at = ? WHERE token_hash = ?`, now(), hash,
+			`UPDATE session SET last_seen_at = ? WHERE token_hash = ?`, now(), sess.TokenHash,
 		); err != nil {
 			slog.Warn("touch session", "error", err)
 		}
@@ -267,21 +292,39 @@ func (s *Server) authed(next func(http.ResponseWriter, *http.Request, session)) 
 	})
 }
 
+func (s *Server) sessionFromToken(ctx context.Context, token string) (session, error) {
+	var sess session
+	err := s.db.QueryRowContext(ctx,
+		`SELECT token_hash, role, COALESCE(teacher_id,0), COALESCE(student_id,0),
+		        COALESCE(class_id,0), COALESCE(seat_no,0), machine_label
+		   FROM session WHERE token_hash = ?`, hashToken(token),
+	).Scan(&sess.TokenHash, &sess.Role, &sess.TeacherID, &sess.StudentID,
+		&sess.ClassID, &sess.SeatNo, &sess.Machine)
+	return sess, err
+}
+
 func bearerToken(r *http.Request) string {
 	header := r.Header.Get("Authorization")
 	if strings.HasPrefix(header, "Bearer ") {
 		return strings.TrimSpace(strings.TrimPrefix(header, "Bearer "))
 	}
-	// EventSource cannot set headers, so SSE may pass the token in the query.
-	return strings.TrimSpace(r.URL.Query().Get("token"))
+	return ""
 }
 
 func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
-	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	return decodeJSONLimit(w, r, dst, 1<<20)
+}
+
+func decodeJSONLimit(w http.ResponseWriter, r *http.Request, dst any, limit int64) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(dst); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", "Request body is not valid JSON.")
+		return false
+	}
+	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		writeError(w, http.StatusBadRequest, "invalid_json", "Request body must contain a single JSON value.")
 		return false
 	}
 	return true
@@ -331,5 +374,11 @@ func (s *Server) publish(ctx context.Context, eventType string, payload any) {
 		return
 	}
 	id, _ := result.LastInsertId()
+	if id%128 == 0 {
+		if _, err := s.db.ExecContext(ctx,
+			`DELETE FROM event WHERE id <= ?`, id-maxStoredEvents); err != nil {
+			slog.Warn("prune events", "error", err)
+		}
+	}
 	s.hub.Broadcast(Event{ID: id, Type: eventType, Data: raw, CreatedAt: created})
 }

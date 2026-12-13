@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
-	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -53,9 +52,6 @@ func VerifyPassword(password, encoded string) bool {
 	got := pbkdf2SHA256([]byte(password), salt, iterations, len(want))
 	return subtle.ConstantTimeCompare(got, want) == 1
 }
-
-// ErrInvalidHash is returned when an encoded hash cannot be parsed.
-var ErrInvalidHash = errors.New("auth: invalid password hash")
 
 func pbkdf2SHA256(password, salt []byte, iterations, keyLength int) []byte {
 	prf := hmac.New(sha256.New, password)

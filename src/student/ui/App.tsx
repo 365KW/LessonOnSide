@@ -2,6 +2,7 @@ import { Spin } from 'antd';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Navigate, Route, Routes, useNavigate } from 'react-router-dom';
 import { API, setSessionBase } from './api';
+import { loadClassroom } from './classroom';
 import StudentLayout from './components/StudentLayout';
 import DmPage from './pages/DmPage';
 import GuidePage from './pages/GuidePage';
@@ -44,11 +45,12 @@ export default function App() {
         });
         setSessionBase(API.base());
         setLoggedIn(true);
+        await loadClassroom().catch(() => {});
       })
       .catch(() => {
         API.clear();
         setSessionBase('');
-        setLoggedIn(false);
+        reset();
       })
       .finally(() => setBooting(false));
   }, [patchUser, setLoggedIn]);

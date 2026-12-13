@@ -6,9 +6,12 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
+
+const maxStoredEvents = 5000
 
 // Hub fans daemon events out to connected SSE clients. Slow clients drop
 // live events instead of blocking the writer; they can replay by event id.
@@ -59,20 +62,32 @@ func (h *Hub) Count() int {
 	return len(h.subs)
 }
 
+// Close releases every subscriber so open SSE handlers can return during
+// server shutdown.
+func (h *Hub) Close() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for id, ch := range h.subs {
+		delete(h.subs, id)
+		close(ch)
+	}
+}
+
+func (s *Server) CloseEvents() {
+	s.hub.Close()
+}
+
 func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	token := bearerToken(r)
+	if token == "" {
+		// EventSource cannot set headers, so SSE may pass the token in the query.
+		token = strings.TrimSpace(r.URL.Query().Get("token"))
+	}
 	if token == "" {
 		writeError(w, http.StatusUnauthorized, "unauthorized", "Missing bearer token.")
 		return
 	}
-	hash := hashToken(token)
-	var sess session
-	err := s.db.QueryRowContext(r.Context(),
-		`SELECT token_hash, role, COALESCE(teacher_id,0), COALESCE(student_id,0),
-		        COALESCE(class_id,0), COALESCE(seat_no,0), machine_label
-		   FROM session WHERE token_hash = ?`, hash,
-	).Scan(&sess.TokenHash, &sess.Role, &sess.TeacherID, &sess.StudentID,
-		&sess.ClassID, &sess.SeatNo, &sess.Machine)
+	sess, err := s.sessionFromToken(r.Context(), token)
 	if err != nil {
 		writeError(w, http.StatusUnauthorized, "unauthorized", "Session expired or not found.")
 		return
@@ -84,9 +99,21 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	since, _ := strconv.ParseInt(r.URL.Query().Get("since"), 10, 64)
 	subID, events := s.hub.Subscribe()
 	defer s.hub.Unsubscribe(subID)
+
+	rawSince := r.URL.Query().Get("since")
+	if rawSince == "" {
+		rawSince = r.Header.Get("Last-Event-ID")
+	}
+	var since int64
+	if rawSince != "" {
+		since, _ = strconv.ParseInt(rawSince, 10, 64)
+	} else if err := s.db.QueryRowContext(r.Context(),
+		`SELECT COALESCE(MAX(id), 0) FROM event`).Scan(&since); err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "Could not load events.")
+		return
+	}
 
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
@@ -98,6 +125,9 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 
 	var lastReplayed int64
 	writeEvent := func(ev Event) {
+		if !visibleTo(sess, ev) {
+			return
+		}
 		payload := map[string]any{
 			"id":        ev.ID,
 			"type":      ev.Type,
@@ -132,6 +162,9 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 			ev.Data = json.RawMessage(payload)
 			writeEvent(ev)
 		}
+		if err := rows.Err(); err != nil {
+			slog.Error("replay events rows", "error", err)
+		}
 		rows.Close()
 	}
 	flusher.Flush()
@@ -155,8 +188,33 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 			writeEvent(ev)
 			flusher.Flush()
 		case <-heartbeat.C:
+			var alive int
+			if err := s.db.QueryRowContext(r.Context(),
+				`SELECT 1 FROM session WHERE token_hash = ?`, sess.TokenHash).Scan(&alive); err != nil {
+				return
+			}
 			fmt.Fprint(w, ": ping\n\n")
 			flusher.Flush()
 		}
 	}
+}
+
+func visibleTo(sess session, ev Event) bool {
+	if sess.Role == "teacher" {
+		return true
+	}
+	switch ev.Type {
+	case "classroom.updated", "lesson.started", "lesson.ended",
+		"quick-response.started", "quick-response.ended",
+		"typing.started", "typing.updated", "typing.ended",
+		"guide.assigned", "quiz.assigned":
+		return true
+	case "message.new", "student.updated":
+		var payload struct {
+			StudentID int64 `json:"studentId"`
+		}
+		_ = json.Unmarshal(ev.Data, &payload)
+		return payload.StudentID == sess.StudentID
+	}
+	return false
 }

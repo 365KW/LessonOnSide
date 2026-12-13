@@ -2,10 +2,10 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 
 export type StudentUser = { id: number; name: string; cls: string; seat: string; machine: string; loginTime: string };
-export type Buzz = { id: number; question: string; options: string[]; selected: number | null; deadline: number; result: string; correctIndex: number };
+export type QuickResponse = { id: number; question: string; options: string[]; selected: number | null; deadline: number; result: string; correctIndex: number };
 
-const EMPTY_BUZZ: Buzz = { id: 0, question: '', options: [], selected: null, deadline: 0, result: '', correctIndex: -1 };
-export { EMPTY_BUZZ };
+const EMPTY_QUICK_RESPONSE: QuickResponse = { id: 0, question: '', options: [], selected: null, deadline: 0, result: '', correctIndex: -1 };
+export { EMPTY_QUICK_RESPONSE };
 
 type StudentStore = {
   loggedIn: boolean;
@@ -15,23 +15,20 @@ type StudentStore = {
   lessonTopic: string;
   tasks: { guide: boolean; testing: boolean; typing: boolean; dm: boolean };
   events: any[];
-  buzzSeen: number[];
-  buzz: Buzz;
+  quickResponseSeen: number[];
+  quickResponse: QuickResponse;
   dmMessages: any[];
   dmMutedUntil: string;
   dmUnread: number;
   teacherIp: string;
-  proxy: { enabled: boolean; address: string };
-  instructions: string;
   device: any;
   quizAssignments: any[];
   setLoggedIn: (value: boolean) => void;
   patchUser: (patch: Partial<StudentUser>) => void;
   markTask: (key: 'guide' | 'testing' | 'typing' | 'dm') => void;
   pushEvent: (kind: string, text: string) => void;
-  setBuzz: (buzz: Buzz) => void;
+  setQuickResponse: (quickResponse: QuickResponse) => void;
   setTeacherIp: (value: string) => void;
-  setProxy: (patch: Partial<{ enabled: boolean; address: string }>) => void;
   setAvatar: (value: string) => void;
   reset: () => void;
 };
@@ -48,14 +45,12 @@ export const useStudentStore = create<StudentStore>()(
       lessonTopic: '',
       tasks: { guide: false, testing: false, typing: false, dm: false },
       events: [],
-      buzzSeen: [],
-      buzz: EMPTY_BUZZ,
+      quickResponseSeen: [],
+      quickResponse: EMPTY_QUICK_RESPONSE,
       dmMessages: [],
       dmMutedUntil: '',
       dmUnread: 0,
       teacherIp: '',
-      proxy: { enabled: false, address: '' },
-      instructions: '',
       device: null,
       quizAssignments: [],
       setLoggedIn: (value) => set({ loggedIn: value }),
@@ -67,18 +62,23 @@ export const useStudentStore = create<StudentStore>()(
           kind, text, at: new Date().toISOString()
         }).slice(-100)
       }),
-      setBuzz: (buzz) => set({ buzz }),
+      setQuickResponse: (quickResponse) => set({ quickResponse }),
       setTeacherIp: (value) => set({ teacherIp: value }),
-      setProxy: (patch) => set({ proxy: { ...get().proxy, ...patch } }),
       setAvatar: (value) => set({ avatar: value }),
       reset: () => set({
         loggedIn: false,
+        avatar: '',
+        user: DEFAULT_USER,
         lessonActive: false,
         lessonTopic: '',
-        buzz: EMPTY_BUZZ,
+        tasks: { guide: false, testing: false, typing: false, dm: false },
+        events: [],
+        quickResponseSeen: [],
+        quickResponse: EMPTY_QUICK_RESPONSE,
         dmMessages: [],
         dmMutedUntil: '',
-        user: { ...get().user, machine: '', loginTime: '' }
+        dmUnread: 0,
+        quizAssignments: []
       })
     }),
     {
@@ -88,19 +88,19 @@ export const useStudentStore = create<StudentStore>()(
         user: state.user,
         tasks: state.tasks,
         events: state.events,
-        buzzSeen: state.buzzSeen,
-        teacherIp: state.teacherIp,
-        proxy: state.proxy,
-        instructions: state.instructions
+        quickResponseSeen: state.quickResponseSeen,
+        teacherIp: state.teacherIp
       }),
       merge: (persisted: any, current) => {
         const saved = persisted || {};
         return {
           ...current,
-          ...saved,
+          avatar: saved.avatar ?? current.avatar,
           user: { ...current.user, ...(saved.user || {}) },
           tasks: { ...current.tasks, ...(saved.tasks || {}) },
-          proxy: { ...current.proxy, ...(saved.proxy || {}) }
+          events: Array.isArray(saved.events) ? saved.events : current.events,
+          quickResponseSeen: Array.isArray(saved.quickResponseSeen) ? saved.quickResponseSeen : current.quickResponseSeen,
+          teacherIp: saved.teacherIp ?? current.teacherIp
         };
       }
     }

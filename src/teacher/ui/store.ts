@@ -40,6 +40,7 @@ type TeacherStore = {
 };
 
 const DEFAULT_DRAFT: QuickDraft = { question: '', options: ['', ''], correct: 0, seconds: 20 };
+const DEFAULT_MACHINES = Array.from({ length: 60 }, (_, i) => 'Machine ' + String(i + 1).padStart(2, '0'));
 
 export const useTeacherStore = create<TeacherStore>()(
   persist(
@@ -53,7 +54,7 @@ export const useTeacherStore = create<TeacherStore>()(
       lessonTopic: '',
       lessonActive: false,
       lessonStartedAt: '',
-      machines: Array.from({ length: 60 }, (_, i) => 'Machine ' + String(i + 1).padStart(2, '0')),
+      machines: DEFAULT_MACHINES,
       classes: [],
       presence: [],
       enrollmentRequests: [],
@@ -94,8 +95,27 @@ export const useTeacherStore = create<TeacherStore>()(
       setQuickDraft: (patch) => set({ quickDraft: { ...get().quickDraft, ...patch } }),
       reset: () => set({
         loggedIn: false,
+        teacherName: '',
+        cls: '',
+        classId: 0,
+        seatCount: 60,
+        seatColumns: 10,
+        lessonTopic: '',
         lessonActive: false,
         lessonStartedAt: '',
+        machines: DEFAULT_MACHINES,
+        classes: [],
+        presence: [],
+        enrollmentRequests: [],
+        machineMap: [],
+        students: [],
+        guides: [],
+        tests: [],
+        typingArticles: [],
+        typingSessions: [],
+        typingResults: [],
+        activeTyping: 0,
+        quickDraft: DEFAULT_DRAFT,
         quickResponse: null,
         messageThreads: [],
         activeThread: 0,

@@ -102,6 +102,11 @@ func (s *Server) loginTeacher(w http.ResponseWriter, r *http.Request, req loginR
 		return
 	}
 
+	if _, err := s.db.ExecContext(r.Context(), `DELETE FROM session WHERE role = 'teacher'`); err != nil {
+		slog.Error("rotate teacher session", "error", err)
+		writeError(w, http.StatusInternalServerError, "internal_error", "Could not sign in.")
+		return
+	}
 	token := newToken()
 	if err := s.createSession(r.Context(), session{
 		TokenHash: hashToken(token),
@@ -187,7 +192,7 @@ func (s *Server) loginStudent(w http.ResponseWriter, r *http.Request, req loginR
 	}
 	if machine.Seat != studentSeat {
 		writeError(w, http.StatusConflict, "wrong_machine",
-			" You are not at your assigned seat. Your seat is "+fmt.Sprintf("%02d", studentSeat)+".")
+			"You are not at your assigned seat. Your seat is "+fmt.Sprintf("%02d", studentSeat)+".")
 		return
 	}
 	if req.Seat != 0 && req.Seat != studentSeat {
@@ -294,6 +299,59 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request, sess sessi
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
+func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request, sess session) {
+	if !requireTeacher(w, sess) {
+		return
+	}
+	var req struct {
+		CurrentPassword string `json:"currentPassword"`
+		NewPassword     string `json:"newPassword"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	if length := len([]rune(req.NewPassword)); length < 8 || length > 200 {
+		writeError(w, http.StatusBadRequest, "weak_new_password", "New password must be 8 to 200 characters.")
+		return
+	}
+	var hash string
+	if err := s.db.QueryRowContext(r.Context(),
+		`SELECT password_hash FROM teacher WHERE id = ?`, sess.TeacherID).Scan(&hash); err != nil {
+		writeError(w, http.StatusUnauthorized, "unauthorized", "Teacher account not found.")
+		return
+	}
+	if !verifyPassword(req.CurrentPassword, hash) {
+		writeError(w, http.StatusUnauthorized, "invalid_current_password", "Current password is wrong.")
+		return
+	}
+	newHash, err := auth.HashPassword(req.NewPassword)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "Could not change the password.")
+		return
+	}
+	tx, err := s.db.BeginTx(r.Context(), nil)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "Could not change the password.")
+		return
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(r.Context(),
+		`UPDATE teacher SET password_hash = ? WHERE id = ?`, newHash, sess.TeacherID); err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "Could not change the password.")
+		return
+	}
+	if _, err := tx.ExecContext(r.Context(),
+		`DELETE FROM session WHERE role = 'teacher' AND token_hash <> ?`, sess.TokenHash); err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "Could not change the password.")
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "Could not change the password.")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
 func (s *Server) handleMe(w http.ResponseWriter, r *http.Request, sess session) {
 	if sess.Role == "teacher" {
 		var u teacherUser
@@ -309,7 +367,6 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request, sess session) 
 	}
 
 	var u studentUser
-	var machine sql.NullString
 	err := s.db.QueryRowContext(r.Context(),
 		`SELECT st.id, st.name, st.class_id, c.name, st.seat_no
 		   FROM student st JOIN class c ON c.id = st.class_id
@@ -319,8 +376,7 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request, sess session) 
 		writeError(w, http.StatusUnauthorized, "unauthorized", "Student account not found.")
 		return
 	}
-	_ = s.db.QueryRowContext(r.Context(), `SELECT label FROM machine WHERE seat_no = ?`, u.Seat).Scan(&machine)
-	u.Machine = machine.String
+	u.Machine = sess.Machine
 	snapshot, _ := s.snapshotFor(r.Context(), sess)
 	writeJSON(w, http.StatusOK, map[string]any{"role": "student", "user": u, "classroom": snapshot})
 }

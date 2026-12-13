@@ -64,8 +64,8 @@ func validateGuideBlocks(raw json.RawMessage) error {
 	if err := json.Unmarshal(raw, &blocks); err != nil {
 		return errors.New("blocks must be a JSON array")
 	}
-	if len(blocks) > 200 {
-		return errors.New("too many blocks")
+	if len(blocks) == 0 || len(blocks) > 200 {
+		return errors.New("guides need 1 to 200 blocks")
 	}
 	for index, block := range blocks {
 		kind, _ := block["kind"].(string)
@@ -85,7 +85,7 @@ func validateGuideBlocks(raw json.RawMessage) error {
 				return fmt.Errorf("block %d needs at least two options", index+1)
 			}
 			correct, ok := block["correct"].(float64)
-			if !ok || int(correct) < 0 || int(correct) >= len(options) {
+			if !ok || correct != float64(int(correct)) || int(correct) < 0 || int(correct) >= len(options) {
 				return fmt.Errorf("block %d needs a valid correct option", index+1)
 			}
 		}
@@ -193,6 +193,68 @@ func (s *Server) handleCreateGuide(w http.ResponseWriter, r *http.Request, sess 
 		ID: id, Title: title, Status: "draft", Version: 1,
 		Blocks: req.Blocks, UpdatedAt: stamp,
 	})
+}
+
+type guideResultItem struct {
+	AssignmentID int64  `json:"assignmentId"`
+	Title        string `json:"title"`
+	AssignedAt   string `json:"assignedAt"`
+	StudentID    int64  `json:"studentId"`
+	StudentName  string `json:"studentName"`
+	Seat         int    `json:"seat"`
+	BlockIndex   int    `json:"blockIndex"`
+	BlockCount   int    `json:"blockCount"`
+	Completed    bool   `json:"completed"`
+	SubmittedAt  string `json:"submittedAt"`
+}
+
+func (s *Server) handleGuideResults(w http.ResponseWriter, r *http.Request, sess session) {
+	if !requireTeacher(w, sess) {
+		return
+	}
+	id, ok := pathID(r, "id")
+	if !ok {
+		writeError(w, http.StatusBadRequest, "invalid_guide", "Guide id is invalid.")
+		return
+	}
+	rows, err := s.db.QueryContext(r.Context(),
+		`SELECT ga.id, ga.title, ga.assigned_at, st.id, st.name, st.seat_no,
+		        COALESCE(gp.block_index, 0), COALESCE(gp.completed, 0),
+		        COALESCE(gp.submitted_at, ''), ga.snapshot_json
+		   FROM guide_assignment ga
+		   JOIN student st ON st.id = ga.student_id OR (ga.student_id IS NULL AND st.class_id = ga.class_id)
+		   LEFT JOIN guide_progress gp ON gp.assignment_id = ga.id AND gp.student_id = st.id
+		  WHERE ga.guide_id = ?
+		  ORDER BY ga.id DESC, st.seat_no`, id)
+	if err != nil {
+		slog.Error("list guide results", "error", err)
+		writeError(w, http.StatusInternalServerError, "internal_error", "Could not load results.")
+		return
+	}
+	defer rows.Close()
+	list := make([]guideResultItem, 0, 16)
+	for rows.Next() {
+		var (
+			item      guideResultItem
+			completed int
+			snapshot  []byte
+		)
+		if err := rows.Scan(&item.AssignmentID, &item.Title, &item.AssignedAt, &item.StudentID,
+			&item.StudentName, &item.Seat, &item.BlockIndex, &completed, &item.SubmittedAt, &snapshot); err != nil {
+			writeError(w, http.StatusInternalServerError, "internal_error", "Could not load results.")
+			return
+		}
+		item.Completed = completed == 1
+		var blocks []any
+		_ = json.Unmarshal(snapshot, &blocks)
+		item.BlockCount = len(blocks)
+		list = append(list, item)
+	}
+	if err := rows.Err(); err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "Could not load results.")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"results": list})
 }
 
 func (s *Server) handleGuide(w http.ResponseWriter, r *http.Request, sess session) {
@@ -337,6 +399,10 @@ func (s *Server) handlePublishGuide(w http.ResponseWriter, r *http.Request, sess
 	if err != nil {
 		slog.Error("load guide", "error", err)
 		writeError(w, http.StatusInternalServerError, "internal_error", "Could not publish the guide.")
+		return
+	}
+	if guide.Status != "draft" {
+		writeError(w, http.StatusConflict, "guide_locked", "Only draft guides can be published. Clone to a draft.")
 		return
 	}
 	state, err := s.readClassroom(r.Context())
@@ -557,7 +623,8 @@ func (s *Server) saveGuideProgress(ctx context.Context, assignmentID, studentID 
 		   block_index = excluded.block_index,
 		   completed = excluded.completed,
 		   answers_json = excluded.answers_json,
-		   updated_at = excluded.updated_at`,
+		   updated_at = excluded.updated_at
+		 WHERE guide_progress.submitted_at IS NULL`,
 		assignmentID, studentID, blockIndex, boolInt(completed), answers, now(),
 	)
 	return err
@@ -613,24 +680,30 @@ func (s *Server) handleGuideAnswer(w http.ResponseWriter, r *http.Request, sess 
 
 	block := blocks[blockIndex]
 	correct := false
+	var stored any
 	switch block["kind"] {
 	case "text", "html":
 		correct = true
 	case "fill":
 		var given string
 		_ = json.Unmarshal(req.Answer, &given)
+		if runes := []rune(given); len(runes) > 2000 {
+			given = string(runes[:2000])
+		}
 		want, _ := block["answer"].(string)
 		correct = strings.EqualFold(strings.TrimSpace(given), strings.TrimSpace(want))
+		stored = given
 	case "choice":
 		var given int
 		_ = json.Unmarshal(req.Answer, &given)
 		want, _ := block["correct"].(float64)
 		correct = given == int(want)
+		stored = given
 	}
 
 	answerMap := map[string]any{}
 	_ = json.Unmarshal(answers, &answerMap)
-	answerMap[strconv.Itoa(blockIndex)] = req.Answer
+	answerMap[strconv.Itoa(blockIndex)] = stored
 	answers, _ = json.Marshal(answerMap)
 
 	nextIndex := blockIndex

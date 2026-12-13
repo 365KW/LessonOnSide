@@ -28,6 +28,11 @@ type approveEnrollmentRequest struct {
 }
 
 func (s *Server) handleEnrollmentRequest(w http.ResponseWriter, r *http.Request) {
+	if !s.login.allow("enroll:" + clientIP(r)) {
+		w.Header().Set("Retry-After", "60")
+		writeError(w, http.StatusTooManyRequests, "too_many_attempts", "Too many requests. Wait a minute.")
+		return
+	}
 	var req enrollmentRequestBody
 	if !decodeJSON(w, r, &req) {
 		return
@@ -106,8 +111,8 @@ func (s *Server) handleApproveEnrollment(w http.ResponseWriter, r *http.Request,
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	if req.Seat < 1 || req.Seat > 60 {
-		writeError(w, http.StatusBadRequest, "invalid_seat", "Seat must be between 1 and 60.")
+	if limit := s.readSeatCount(r.Context()); req.Seat < 1 || req.Seat > limit {
+		writeError(w, http.StatusBadRequest, "invalid_seat", "Seat must be between 1 and "+strconv.Itoa(limit)+".")
 		return
 	}
 

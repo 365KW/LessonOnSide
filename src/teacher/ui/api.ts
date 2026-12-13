@@ -1,59 +1,40 @@
-import type { ApiError } from '../../shared/errors';
+import { createApiClient } from '../../shared/client';
 
-const TOKEN_KEY = 'los-teacher-token-v1';
-let token = '';
+let apiBase = String((window as any).__LOSD_BASE__ || 'http://127.0.0.1:8787').replace(/\/+$/, '');
 
-function base() {
-  return 'http://127.0.0.1:8787';
+export function setApiBase(value: string) {
+  const clean = value.trim().replace(/\/+$/, '');
+  if (clean) apiBase = clean;
 }
 
-async function request<T = any>(path: string, options: { method?: string; body?: unknown; timeout?: number } = {}): Promise<T> {
-  const { method = 'GET', body, timeout = 5000 } = options;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeout);
+export async function initApiBase() {
+  const tauri = (window as any).__TAURI__;
+  if (!tauri || !tauri.core || typeof tauri.core.invoke !== 'function') return;
   try {
-    const headers: Record<string, string> = {};
-    if (body !== undefined) headers['Content-Type'] = 'application/json';
-    if (token) headers.Authorization = `Bearer ${token}`;
-    const res = await fetch(base() + path, {
-      method,
-      headers,
-      body: body === undefined ? undefined : JSON.stringify(body),
-      signal: controller.signal
-    });
-    const data = await res.json().catch(() => null);
-    if (!res.ok) {
-      const error = new Error((data && data.error && data.error.message) || `Request failed (${res.status})`) as ApiError;
-      error.code = (data && data.error && data.error.code) || '';
-      error.status = res.status;
-      throw error;
-    }
-    return data;
-  } finally {
-    clearTimeout(timer);
-  }
+    setApiBase(String(await tauri.core.invoke('daemon_url')));
+  } catch (_) {}
 }
+
+const client = createApiClient({
+  base: () => apiBase,
+  tokenKey: 'los-teacher-token-v1',
+  onUnauthorized: () => window.dispatchEvent(new Event('los:session-expired'))
+});
+const request = client.request;
 
 export const API = {
-  get token() { return token; },
-  base,
-  restore() {
-    try { token = sessionStorage.getItem(TOKEN_KEY) || ''; } catch (_) { token = ''; }
-  },
-  store(value: string) {
-    token = value;
-    try { sessionStorage.setItem(TOKEN_KEY, value); } catch (_) {}
-  },
-  clear() {
-    token = '';
-    try { sessionStorage.removeItem(TOKEN_KEY); } catch (_) {}
-  },
-  request,
+  get token() { return client.token; },
+  base: client.base,
+  request: client.request,
+  restore: client.restore,
+  store: client.store,
+  clear: client.clear,
   login(username: string, password: string) {
     return request('/api/auth/login', { method: 'POST', body: { role: 'teacher', username, password } });
   },
   me() { return request('/api/me'); },
   logout() { return request('/api/auth/logout', { method: 'POST' }); },
+  changePassword(currentPassword: string, newPassword: string) { return request('/api/auth/password', { method: 'PUT', body: { currentPassword, newPassword } }); },
   classroom() { return request('/api/classroom'); },
   update(body: unknown) { return request('/api/classroom', { method: 'PUT', body }); },
   startLesson() { return request('/api/classroom/lesson/start', { method: 'POST' }); },
@@ -65,6 +46,7 @@ export const API = {
   deleteClass(id: number, moveTo?: number) { return request(`/api/classes/${id}${moveTo ? '?moveTo=' + moveTo : ''}`, { method: 'DELETE' }); },
   moveStudent(id: number, classId: number, seat: number) { return request(`/api/students/${id}/placement`, { method: 'PUT', body: { classId, seat } }); },
   deleteStudent(id: number) { return request(`/api/students/${id}`, { method: 'DELETE' }); },
+  releaseStudent(id: number) { return request(`/api/students/${id}/session`, { method: 'DELETE' }); },
   exportData() { return request('/api/export'); },
   machines() { return request('/api/machines'); },
   approveEnrollment(id: number, seat: number) { return request(`/api/enrollment/requests/${id}/approve`, { method: 'POST', body: { seat } }); },
@@ -76,6 +58,7 @@ export const API = {
   listGuides() { return request('/api/guides'); },
   createGuide(body: unknown) { return request('/api/guides', { method: 'POST', body }); },
   getGuide(id: number) { return request(`/api/guides/${id}`); },
+  guideResults(id: number) { return request(`/api/guides/results/${id}`); },
   updateGuide(id: number, body: unknown) { return request(`/api/guides/${id}`, { method: 'PUT', body }); },
   deleteGuide(id: number) { return request(`/api/guides/${id}`, { method: 'DELETE' }); },
   cloneGuide(id: number) { return request(`/api/guides/${id}/clone`, { method: 'POST' }); },
@@ -83,6 +66,7 @@ export const API = {
   listQuizzes() { return request('/api/quizzes'); },
   createQuiz(body: unknown) { return request('/api/quizzes', { method: 'POST', body }); },
   getQuiz(id: number) { return request(`/api/quizzes/${id}`); },
+  quizResults(id: number) { return request(`/api/quizzes/results/${id}`); },
   updateQuiz(id: number, body: unknown) { return request(`/api/quizzes/${id}`, { method: 'PUT', body }); },
   deleteQuiz(id: number) { return request(`/api/quizzes/${id}`, { method: 'DELETE' }); },
   cloneQuiz(id: number) { return request(`/api/quizzes/${id}/clone`, { method: 'POST' }); },

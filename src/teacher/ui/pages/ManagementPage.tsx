@@ -1,7 +1,8 @@
 import { App as AntApp, Button, Input, InputNumber, Modal, Select, Tabs, Tag } from 'antd';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { apiMessage } from '../../../shared/errors';
-import { formatTime, pad, shortFingerprint } from '../../../shared/format';
+import { downloadBlob, formatTime, pad, shortFingerprint } from '../../../shared/format';
 import { useI18n } from '../../../shared/i18n';
 import { API } from '../api';
 import { useLosRefresh } from '../events';
@@ -11,19 +12,25 @@ type CodeState = { id: number; code: string; expiresAt: string } | null;
 
 export default function ManagementPage() {
   const { t } = useI18n();
-  const { message } = AntApp.useApp();
-  const cls = useTeacherStore((s) => s.cls);
+  const { message, modal } = AntApp.useApp();
+  const [searchParams, setSearchParams] = useSearchParams();
   const classId = useTeacherStore((s) => s.classId);
   const classes = useTeacherStore((s) => s.classes);
   const seatCount = useTeacherStore((s) => s.seatCount);
   const seatColumns = useTeacherStore((s) => s.seatColumns);
   const machineMap = useTeacherStore((s) => s.machineMap);
   const students = useTeacherStore((s) => s.students);
-  const presence = useTeacherStore((s) => s.presence);
   const enrollmentRequests = useTeacherStore((s) => s.enrollmentRequests);
   const applyClassroom = useTeacherStore((s) => s.applyClassroom);
 
-  const [tab, setTab] = useState('seats');
+  const TABS = ['seats', 'classes', 'students', 'codes', 'requests'];
+  const requestedTab = searchParams.get('tab') || 'seats';
+  const tab = TABS.includes(requestedTab) ? requestedTab : 'seats';
+  const setTab = (key: string) => {
+    const next = new URLSearchParams(searchParams);
+    next.set('tab', key);
+    setSearchParams(next, { replace: true });
+  };
   const [note, setNote] = useState('');
   const [countInput, setCountInput] = useState(seatCount || 60);
   const [columnsInput, setColumnsInput] = useState(seatColumns || 10);
@@ -42,22 +49,12 @@ export default function ManagementPage() {
   const [mapNote, setMapNote] = useState('');
   const [busy, setBusy] = useState(false);
 
-  const totalSeats = useMemo(() => {
-    const highest = presence.reduce((max: number, item: any) => Math.max(max, Number(item.seat) || 0), 0);
-    return Math.max(seatCount || 60, highest);
-  }, [presence, seatCount]);
-
   useEffect(() => {
     let alive = true;
     (async () => {
       try {
         applyClassroom(await API.classroom());
-        const data = await API.machines();
-        const list = Array.isArray(data.machines) ? data.machines : [];
-        useTeacherStore.setState({ machineMap: list });
-        const edits: Record<number, string> = {};
-        list.forEach((item: any) => { edits[Number(item.seat)] = item.hostname || ''; });
-        if (alive) setHostnames(edits);
+        await reloadMachines();
         const studentData = await API.students();
         useTeacherStore.setState({ students: Array.isArray(studentData.students) ? studentData.students : [] });
       } catch (err: any) {
@@ -91,7 +88,6 @@ export default function ManagementPage() {
       return result ?? true;
     } catch (err: any) {
       setNote(apiMessage(err, t, API.base()));
-      if (err && err.status === 401) window.dispatchEvent(new Event('los:session-expired'));
       return undefined;
     }
   }
@@ -99,10 +95,18 @@ export default function ManagementPage() {
   async function reloadMachines() {
     const data = await API.machines();
     const list = Array.isArray(data.machines) ? data.machines : [];
+    const known = new Map(useTeacherStore.getState().machineMap.map((item: any) => [Number(item.seat), item.hostname || '']));
+    setHostnames((current) => {
+      const edits: Record<number, string> = {};
+      list.forEach((item: any) => {
+        const seat = Number(item.seat);
+        const remote = item.hostname || '';
+        const local = current[seat];
+        edits[seat] = local !== undefined && local !== (known.get(seat) ?? '') ? local : remote;
+      });
+      return edits;
+    });
     useTeacherStore.setState({ machineMap: list });
-    const edits: Record<number, string> = {};
-    list.forEach((item: any) => { edits[Number(item.seat)] = item.hostname || ''; });
-    setHostnames(edits);
   }
 
   async function reloadStudents() {
@@ -118,7 +122,7 @@ export default function ManagementPage() {
   }
 
   async function saveRoster() {
-    const list = Array.from({ length: totalSeats }, (_, index) => (hostnames[index + 1] || '').trim());
+    const list = Array.from({ length: seatCount || 60 }, (_, index) => (hostnames[index + 1] || '').trim());
     if (await run(() => API.saveRoster(list), 'Computer names saved.')) {
       await reloadMachines();
       applyClassroom(await API.classroom());
@@ -129,12 +133,24 @@ export default function ManagementPage() {
     if (await run(() => API.resetMachineFingerprint(seat), 'Fingerprint reset.')) await reloadMachines();
   }
 
-  async function switchClass(id: number) {
-    if (await run(() => API.update({ classId: id }), t('ui.classroom.class_switched', cls))) applyClassroom(await API.classroom());
+  function switchClass(id: number) {
+    const target = classes.find((item: any) => Number(item.id) === Number(id));
+    modal.confirm({
+      title: t('Switch class?'),
+      content: t('Students in the current class will be signed out and the lesson will close.'),
+      okText: t('Switch'),
+      cancelText: t('Cancel'),
+      onOk: async () => {
+        if (!(await run(() => API.update({ classId: id }), t('Class switched to {0}.', target ? target.name : id)))) return;
+        applyClassroom(await API.classroom());
+        await Promise.all([reloadMachines(), reloadStudents()]);
+      }
+    });
   }
 
   async function deleteClass(id: number) {
     if (!window.confirm('Delete this class?')) return;
+    if (moveTarget === id) { setNote('Choose a different class to move students to.'); return; }
     if (await run(() => API.deleteClass(id, moveTarget || undefined), 'Class deleted.')) applyClassroom(await API.classroom());
   }
 
@@ -257,7 +273,7 @@ export default function ManagementPage() {
           <table className="record-table manage-table">
             <thead><tr><th className="rank">Seat</th><th>Computer name</th><th>Fingerprint</th><th>Updated</th><th /></tr></thead>
             <tbody>
-              {machineMap.filter((item: any) => Number(item.seat) <= totalSeats).map((item: any) => (
+              {machineMap.filter((item: any) => Number(item.seat) <= (seatCount || 60)).map((item: any) => (
                 <tr key={item.seat}>
                   <td className="rank">{pad(item.seat)}</td>
                   <td>
@@ -267,7 +283,7 @@ export default function ManagementPage() {
                       onChange={(event) => setHostnames((current) => ({ ...current, [Number(item.seat)]: event.target.value }))}
                     />
                   </td>
-                  <td className="machine-fp">{item.fingerprint ? shortFingerprint(item.fingerprint) : t('ui.status.unenrolled')}</td>
+                  <td className="machine-fp">{item.fingerprint ? shortFingerprint(item.fingerprint) : t('Not enrolled')}</td>
                   <td>{formatTime(item.fingerprintUpdatedAt)}</td>
                   <td><Button size="small" onClick={() => resetFingerprint(Number(item.seat))}>Reset fingerprint</Button></td>
                 </tr>
@@ -320,7 +336,7 @@ export default function ManagementPage() {
             value={moveTarget}
             onChange={setMoveTarget}
             style={{ minWidth: 180 }}
-            options={[{ value: 0, label: 'Do not move' }, ...classes.filter((item: any) => item.id !== classId).map((item: any) => ({ value: item.id, label: item.name }))]}
+            options={[{ value: 0, label: 'Do not move' }, ...classes.map((item: any) => ({ value: item.id, label: item.name + (item.id === classId ? ' (current)' : '') }))]}
           />
         </div>
       </section>
@@ -469,7 +485,7 @@ export default function ManagementPage() {
               onClick={() => setMapSeat(seat)}
             >
               <span className="seat-no">{pad(seat)}</span>
-              <span className="seat-name">{mappedHostname(seat) || t('ui.status.empty_seat')}</span>
+              <span className="seat-name">{mappedHostname(seat) || t('Empty machine')}</span>
               <span className="seat-marker" />
             </button>
           ))}
@@ -482,13 +498,7 @@ export default function ManagementPage() {
   async function exportData() {
     const data = await run(() => API.exportData());
     if (!data) return;
-    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = 'lessononside-export.json';
-    link.click();
-    URL.revokeObjectURL(url);
+    downloadBlob(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }), 'lessononside-export.json');
     setNote('Export saved.');
   }
 }

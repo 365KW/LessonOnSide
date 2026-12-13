@@ -5,7 +5,7 @@ import { API } from './api';
 import AppLayout from './components/AppLayout';
 import ClassroomPage from './pages/ClassroomPage';
 import GuidesPage from './pages/GuidesPage';
-import InteractionsPage from './pages/InteractionsPage';
+import QuickResponsePage from './pages/QuickResponsePage';
 import LoginPage from './pages/LoginPage';
 import ManagementPage from './pages/ManagementPage';
 import MessagesPage from './pages/MessagesPage';
@@ -35,16 +35,17 @@ export default function App() {
       return;
     }
     API.me()
-      .then(async () => {
+      .then(async (data) => {
+        setTeacherName((data.user && data.user.displayName) || 'Teacher');
         setLoggedIn(true);
         applyClassroom(await API.classroom());
       })
       .catch(() => {
         API.clear();
-        setLoggedIn(false);
+        reset();
       })
       .finally(() => setBooting(false));
-  }, [applyClassroom, setLoggedIn]);
+  }, [applyClassroom, setLoggedIn, setTeacherName]);
 
   useEffect(() => {
     const expired = () => {
@@ -80,7 +81,7 @@ export default function App() {
         <Route path="/guides" element={<GuidesPage />} />
         <Route path="/testing" element={<TestingPage />} />
         <Route path="/typing" element={<TypingPage />} />
-        <Route path="/interactions" element={<InteractionsPage />} />
+        <Route path="/quick-response" element={<QuickResponsePage />} />
         <Route path="/messages" element={<MessagesPage />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />

@@ -1,25 +1,41 @@
 import { App as AntApp, Button, Empty, Input, Select, Tag } from 'antd';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { loadDraft, saveDraft } from '../../../shared/draft';
 import { apiMessage } from '../../../shared/errors';
-import { formatTime, prettyJSON } from '../../../shared/format';
+import { formatTime, pad, prettyJSON } from '../../../shared/format';
 import { useI18n } from '../../../shared/i18n';
 import { API } from '../api';
+import { useLosRefresh } from '../events';
 import { useTeacherStore } from '../store';
 
 type GuideDraft = { id: number; title: string; status: string; blocks: string } | null;
 
 const STATUS_LABEL: Record<string, string> = { draft: 'Draft', archived: 'Archived' };
+const DRAFT_KEY = 'los-guide-editor-draft-v1';
 
 export default function GuidesPage() {
   const { t } = useI18n();
   const { message } = AntApp.useApp();
   const guides = useTeacherStore((s) => s.guides);
+  const classId = useTeacherStore((s) => s.classId);
+  const classes = useTeacherStore((s) => s.classes);
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState('all');
-  const [draft, setDraft] = useState<GuideDraft>(null);
+  const [draft, setDraftState] = useState<GuideDraft>(() => {
+    const saved = loadDraft<GuideDraft>(DRAFT_KEY);
+    return saved && saved.status === 'draft' ? saved : null;
+  });
+  const setDraft = (value: GuideDraft) => {
+    setDraftState(value);
+    saveDraft(DRAFT_KEY, value);
+  };
+  const [results, setResults] = useState<any[]>([]);
   const [note, setNote] = useState('');
   const [publishTarget, setPublishTarget] = useState('class');
-  const [publishIds, setPublishIds] = useState('');
+  const [publishIds, setPublishIds] = useState<number[]>([]);
+  const currentClass = classes.find((item: any) => Number(item.id) === Number(classId));
+  const studentOptions = Object.entries(currentClass && currentClass.students ? currentClass.students : {})
+    .map(([value, label]) => ({ value: Number(value), label: String(label) }));
   const [busy, setBusy] = useState(false);
 
   async function load() {
@@ -32,6 +48,12 @@ export default function GuidesPage() {
   }
 
   useEffect(() => { load(); }, []);
+  useLosRefresh(useCallback((type: string) => {
+    if (type !== 'guide.submitted' || !draft || draft.status === 'draft') return;
+    API.guideResults(draft.id)
+      .then((data: any) => setResults(Array.isArray(data.results) ? data.results : []))
+      .catch(() => {});
+  }, [draft]));
 
   const rows = useMemo(() => guides
     .filter((guide: any) => filter === 'all' || guide.status === filter)
@@ -43,7 +65,12 @@ export default function GuidesPage() {
       setDraft({ id: guide.id, title: guide.title, status: guide.status, blocks: prettyJSON(guide.blocks) });
       setNote('');
       setPublishTarget('class');
-      setPublishIds('');
+      setPublishIds([]);
+      setResults([]);
+      if (guide.status !== 'draft') {
+        const data = await API.guideResults(id);
+        setResults(Array.isArray(data.results) ? data.results : []);
+      }
     } catch (err: any) {
       message.error(apiMessage(err, t, API.base()));
     }
@@ -62,22 +89,32 @@ export default function GuidesPage() {
     }
   }
 
-  async function save() {
-    if (!draft) return;
+  async function persistDraft(): Promise<boolean> {
+    if (!draft) return false;
     let blocks;
     try {
       blocks = JSON.parse(draft.blocks || '[]');
     } catch (_) {
       setNote('Blocks must be valid JSON.');
-      return;
+      return false;
     }
-    setBusy(true);
     try {
       await API.updateGuide(draft.id, { title: draft.title.trim(), blocks });
-      setNote('Saved.');
-      await load();
+      return true;
     } catch (err: any) {
       setNote(apiMessage(err, t, API.base()));
+      return false;
+    }
+  }
+
+  async function save() {
+    if (!draft) return;
+    setBusy(true);
+    try {
+      if (await persistDraft()) {
+        setNote('Saved.');
+        await load();
+      }
     } finally {
       setBusy(false);
     }
@@ -85,13 +122,14 @@ export default function GuidesPage() {
 
   async function publish() {
     if (!draft) return;
-    const ids = publishTarget === 'students' ? publishIds.split(',').map((value) => Number(value.trim())).filter(Boolean) : [];
+    const ids = publishTarget === 'students' ? publishIds : [];
     if (publishTarget === 'students' && !ids.length) {
-      setNote('Enter at least one student id.');
+      setNote('Choose at least one student.');
       return;
     }
     setBusy(true);
     try {
+      if (draft.status === 'draft' && !(await persistDraft())) return;
       await API.publishGuide(draft.id, ids);
       setDraft(null);
       await load();
@@ -141,6 +179,27 @@ export default function GuidesPage() {
             <h2>{draft.title || 'Guide'}</h2>
             <div className="form-field"><label>Title</label><Input disabled={readonly} value={draft.title} onChange={(event) => setDraft({ ...draft, title: event.target.value })} /></div>
             <div className="form-field"><label>Blocks (JSON array)</label><Input.TextArea disabled={readonly} rows={14} value={draft.blocks} onChange={(event) => setDraft({ ...draft, blocks: event.target.value })} /></div>
+            {readonly ? (
+              <div className="form-field">
+                <label>Results</label>
+                <div className="table-wrap">
+                  <table className="record-table manage-table">
+                    <thead><tr><th>Student</th><th className="rank">Seat</th><th>Progress</th><th>Submitted</th></tr></thead>
+                    <tbody>
+                      {results.map((row: any) => (
+                        <tr key={`${row.assignmentId}-${row.studentId}`}>
+                          <td>{row.studentName}</td>
+                          <td className="rank">{pad(row.seat)}</td>
+                          <td>{row.completed ? 'Completed' : `${row.blockIndex} / ${row.blockCount}`}</td>
+                          <td>{row.submittedAt ? formatTime(row.submittedAt) : 'Not submitted'}</td>
+                        </tr>
+                      ))}
+                      {!results.length ? <tr><td colSpan={4} className="hint">No assignments yet.</td></tr> : null}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            ) : null}
             <div className="form-field">
               <label>Publish target</label>
               <Select
@@ -149,10 +208,20 @@ export default function GuidesPage() {
                 options={[{ value: 'class', label: 'Whole class' }, { value: 'students', label: 'Selected students' }]}
               />
             </div>
-            <div className="form-field"><label>Student ids</label><Input disabled={publishTarget !== 'students'} value={publishIds} onChange={(event) => setPublishIds(event.target.value)} placeholder="1, 2, 3" /></div>
+            <div className="form-field">
+              <label>Students</label>
+              <Select
+                mode="multiple"
+                disabled={publishTarget !== 'students'}
+                value={publishIds}
+                onChange={setPublishIds}
+                options={studentOptions}
+                placeholder={studentOptions.length ? 'Choose students' : 'No students in this class'}
+              />
+            </div>
             <div className="inline-actions">
               <Button type="primary" loading={busy} disabled={readonly} onClick={save}>Save</Button>
-              <Button loading={busy} onClick={publish}>Publish</Button>
+              <Button loading={busy} disabled={readonly} onClick={publish}>Publish</Button>
               <Button danger onClick={() => remove(draft.id)}>Delete</Button>
             </div>
             <div className="settings-note">{note}</div>
@@ -165,7 +234,7 @@ export default function GuidesPage() {
   return (
     <section className="page active">
       <header className="page-bar">
-        <div className="page-bar-left"><h1>Guides</h1><span className="muted">Available in every session</span></div>
+        <div className="page-bar-left"><h1>Guides</h1><span className="muted">Content library</span></div>
         <div className="page-bar-actions"><Button type="primary" loading={busy} onClick={createGuide}>New guide</Button></div>
       </header>
       <div className="page-scroll">
@@ -179,7 +248,7 @@ export default function GuidesPage() {
             ))}
           </div>
         </div>
-        <p className="doc-note">No lesson setup needed. A published guide moves to the archive. Student copies live on their machines and are wiped when the system resets.</p>
+        <p className="doc-note">Publishing requires an active lesson. A published guide moves to the archive; student copies are snapshots and stay readable after the original is edited or deleted.</p>
         <div className="doc-list">
           <div className="doc-head"><span /><span>Guide</span><span>Status</span><span>Edited</span><span>Actions</span></div>
           {rows.map((guide: any) => (

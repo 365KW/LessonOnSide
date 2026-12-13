@@ -32,11 +32,13 @@ func run(cfg config.Config) error {
 	}
 	defer database.Close()
 
+	handler := api.New(database, version)
 	server := &http.Server{
 		Addr:              cfg.Addr,
-		Handler:           api.New(database, version),
+		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
 	}
+	server.RegisterOnShutdown(handler.CloseEvents)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
