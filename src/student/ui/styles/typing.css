@@ -39,6 +39,10 @@
 .typing-line-block.current .typing-line-input{border-color:var(--line)}
 .typing-line-block.current .typing-line-text{color:var(--ink)}
 
+.typing-free{max-width:1100px}
+.typing-free-input{font-family:"Courier New",ui-monospace,SFMono-Regular,Menlo,monospace!important;font-size:16px!important;line-height:1.8!important}
+.typing-free-input:disabled{background:#f4f4f4!important;color:#555!important}
+
 .typing-hint{margin:0 22px 14px;font-size:13px;color:var(--muted)}
 .typing-hint b{color:var(--ink);font-size:15px}
 

@@ -206,9 +206,6 @@ func (s *Server) handleQuickResponse(w http.ResponseWriter, r *http.Request, ses
 		if !requireTeacher(w, sess) {
 			return
 		}
-		if !s.requireLessonActive(w, r) {
-			return
-		}
 		var req quickResponseRequest
 		if !decodeJSON(w, r, &req) {
 			return
@@ -306,9 +303,6 @@ func (s *Server) handleQuickResponse(w http.ResponseWriter, r *http.Request, ses
 func (s *Server) handleQuickAnswer(w http.ResponseWriter, r *http.Request, sess session) {
 	if sess.Role != "student" {
 		writeError(w, http.StatusForbidden, "forbidden", "Student account required.")
-		return
-	}
-	if !s.requireLessonActive(w, r) {
 		return
 	}
 	id, ok := pathID(r, "id")

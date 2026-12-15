@@ -21,7 +21,7 @@ export function useStudentEvents(enabled: boolean) {
       }, 200);
     };
     const source = new EventSource(`${API.base()}/api/events?token=${encodeURIComponent(API.token)}`);
-    ['classroom.updated', 'lesson.started', 'lesson.ended'].forEach((type) => source.addEventListener(type, () => schedule(type)));
+    ['classroom.updated'].forEach((type) => source.addEventListener(type, () => schedule(type)));
     ['quick-response.started', 'quick-response.ended'].forEach((type) => source.addEventListener(type, () => schedule(type)));
     ['typing.started', 'typing.updated', 'typing.ended', 'guide.assigned', 'quiz.assigned', 'message.new', 'homework.updated'].forEach((type) => source.addEventListener(type, () => schedule(type)));
     source.addEventListener('student.updated', (event) => {

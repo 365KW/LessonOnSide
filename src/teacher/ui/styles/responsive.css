@@ -12,7 +12,6 @@
     .session-controls{width:100%;flex-wrap:wrap}
     .session-controls label{flex:1 1 120px;min-width:0}
     .session-controls input{width:100%;max-width:none}
-    .lesson-state{margin-left:auto}
   }
   @media(max-width:390px){
     .teacher-name{display:none}
@@ -75,7 +74,6 @@
     .topbar{padding:0 12px;gap:8px}
     .topbar-left,.topbar-right{gap:8px}
     .teacher-name{max-width:130px}
-    .lesson-state{font-size:12px}
     .rail{width:58px;padding:12px 0}
     .rail-btn{width:38px;height:38px}
     .page-scroll{padding:16px 14px 22px}

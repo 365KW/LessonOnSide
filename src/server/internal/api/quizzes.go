@@ -296,6 +296,8 @@ type quizResultItem struct {
 	ModuleCount  int    `json:"moduleCount"`
 	Score        *int   `json:"score,omitempty"`
 	SubmittedAt  string `json:"submittedAt"`
+	ClassID      int64  `json:"classId"`
+	ClassName    string `json:"className"`
 }
 
 func (s *Server) handleQuizResults(w http.ResponseWriter, r *http.Request, sess session) {
@@ -309,8 +311,9 @@ func (s *Server) handleQuizResults(w http.ResponseWriter, r *http.Request, sess 
 	}
 	rows, err := s.db.QueryContext(r.Context(),
 		`SELECT qa.id, qa.title, qa.assigned_at, st.id, st.name, st.seat_no,
-		        qr.score, COALESCE(qr.submitted_at, ''), qa.snapshot_json
+		        qr.score, COALESCE(qr.submitted_at, ''), qa.snapshot_json, qa.class_id, c.name
 		   FROM quiz_assignment qa
+		   JOIN class c ON c.id = qa.class_id
 		   JOIN student st ON st.id = qa.student_id OR (qa.student_id IS NULL AND st.class_id = qa.class_id)
 		   LEFT JOIN quiz_result qr ON qr.assignment_id = qa.id AND qr.student_id = st.id
 		  WHERE qa.quiz_id = ?
@@ -329,7 +332,8 @@ func (s *Server) handleQuizResults(w http.ResponseWriter, r *http.Request, sess 
 			snapshot []byte
 		)
 		if err := rows.Scan(&item.AssignmentID, &item.Title, &item.AssignedAt, &item.StudentID,
-			&item.StudentName, &item.Seat, &score, &item.SubmittedAt, &snapshot); err != nil {
+			&item.StudentName, &item.Seat, &score, &item.SubmittedAt, &snapshot,
+			&item.ClassID, &item.ClassName); err != nil {
 			writeError(w, http.StatusInternalServerError, "internal_error", "Could not load results.")
 			return
 		}
@@ -807,9 +811,6 @@ func gradeQuizModule(module map[string]any, answer any) bool {
 func (s *Server) handleQuizSubmit(w http.ResponseWriter, r *http.Request, sess session) {
 	if sess.Role != "student" {
 		writeError(w, http.StatusForbidden, "forbidden", "Student account required.")
-		return
-	}
-	if !s.requireLessonActive(w, r) {
 		return
 	}
 	id, ok := pathID(r, "id")

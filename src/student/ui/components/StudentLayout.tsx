@@ -18,7 +18,6 @@ export default function StudentLayout() {
   const user = useStudentStore((s) => s.user);
   const avatar = useStudentStore((s) => s.avatar);
   const loggedIn = useStudentStore((s) => s.loggedIn);
-  const lessonActive = useStudentStore((s) => s.lessonActive);
   const reset = useStudentStore((s) => s.reset);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const workspace = WORKSPACE.some((prefix) => location.pathname.startsWith(prefix));
@@ -52,10 +51,9 @@ export default function StudentLayout() {
             <span className="student-name">{displayName}</span>
           </div>
           <div className="topbar-right">
-            <span className={`class-pill${loggedIn && lessonActive ? ' open' : ''}`}>
+            <span className="class-pill">
               <GridIcon width={15} height={15} />
-              <span>{loggedIn ? t(lessonActive ? 'ui.session.lessonOpen' : 'ui.session.lessonClosed') : 'LessonOnSide'}</span>
-              <i className="class-dot" />
+              <span>{loggedIn ? user.cls || 'LessonOnSide' : 'LessonOnSide'}</span>
             </span>
           </div>
         </header>

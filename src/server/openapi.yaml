@@ -33,7 +33,7 @@ paths:
   /api/status:
     get:
       tags: [Health]
-      summary: Public class and lesson status
+      summary: Public class status
       responses:
         "200":
           description: OK
@@ -340,7 +340,7 @@ paths:
   /api/classroom:
     get:
       tags: [Classroom]
-      summary: Current class, lesson state, seats and presence
+      summary: Current class, seats and presence
       security:
         - bearerAuth: []
       responses:
@@ -356,7 +356,7 @@ paths:
           $ref: "#/components/responses/InternalError"
     put:
       tags: [Classroom]
-      summary: Switch class or change the lesson topic
+      summary: Switch class or change the course description
       security:
         - bearerAuth: []
       requestBody:
@@ -374,44 +374,6 @@ paths:
                 $ref: "#/components/schemas/ClassroomSnapshot"
         "400":
           $ref: "#/components/responses/BadRequest"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "500":
-          $ref: "#/components/responses/InternalError"
-  /api/classroom/lesson/start:
-    post:
-      tags: [Classroom]
-      summary: Open the lesson
-      security:
-        - bearerAuth: []
-      responses:
-        "200":
-          description: Lesson open
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ClassroomSnapshot"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "500":
-          $ref: "#/components/responses/InternalError"
-  /api/classroom/lesson/end:
-    post:
-      tags: [Classroom]
-      summary: Close the lesson
-      security:
-        - bearerAuth: []
-      responses:
-        "200":
-          description: Lesson closed
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ClassroomSnapshot"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -709,7 +671,7 @@ components:
               type: integer
     ClassStatus:
       type: object
-      required: [class, lessonActive, lessonTopic, updatedAt]
+      required: [class]
       properties:
         class:
           type: object
@@ -719,13 +681,6 @@ components:
               type: integer
             name:
               type: string
-        lessonActive:
-          type: boolean
-        lessonTopic:
-          type: string
-        updatedAt:
-          type: string
-          format: date-time
     ClassInfo:
       type: object
       required: [id, grade, name, room]
@@ -831,7 +786,7 @@ components:
           type: string
     ClassroomSnapshot:
       type: object
-      required: [class, seatCount, lessonTopic, lessonActive, updatedAt]
+      required: [class, seatCount, lessonTopic, updatedAt]
       properties:
         class:
           $ref: "#/components/schemas/ClassInfo"
@@ -839,8 +794,6 @@ components:
           type: integer
         lessonTopic:
           type: string
-        lessonActive:
-          type: boolean
         updatedAt:
           type: string
           format: date-time

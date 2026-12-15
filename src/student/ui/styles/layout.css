@@ -58,8 +58,6 @@
   .page.active{display:flex;flex-direction:column}
 .class-pill{display:inline-flex;align-items:center;gap:8px;border:1.5px solid var(--line);border-radius:999px;padding:5px 11px;font-size:12px;font-weight:600;white-space:nowrap;background:#fff}
 .class-pill svg{flex:none}
-.class-dot{width:7px;height:7px;border-radius:50%;background:#bbb;flex:none}
-.class-pill.open .class-dot{background:var(--ink)}
 .topbar-icon{width:30px;height:30px;padding:0;border:1.5px solid var(--line);border-radius:6px;background:#fff;display:grid;place-items:center;color:var(--ink)}
 .topbar-icon svg{display:block}
 .topbar-icon:disabled{opacity:.5}

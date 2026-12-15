@@ -115,6 +115,11 @@ func (s *Server) handleApproveEnrollment(w http.ResponseWriter, r *http.Request,
 		writeError(w, http.StatusBadRequest, "invalid_seat", "Seat must be between 1 and "+strconv.Itoa(limit)+".")
 		return
 	}
+	if err := s.ensureSeatRows(r.Context(), req.Seat); err != nil {
+		slog.Error("ensure seat rows", "error", err)
+		writeError(w, http.StatusInternalServerError, "internal_error", "Could not approve the request.")
+		return
+	}
 
 	tx, err := s.db.BeginTx(r.Context(), nil)
 	if err != nil {

@@ -22,7 +22,6 @@ const DESC_LINKS: [string, string][] = [
 export default function ClassroomPage() {
   const { t } = useI18n();
   const { message, modal } = AntApp.useApp();
-  const cls = useTeacherStore((s) => s.cls);
   const classId = useTeacherStore((s) => s.classId);
   const classes = useTeacherStore((s) => s.classes);
   const seatCount = useTeacherStore((s) => s.seatCount);
@@ -31,7 +30,6 @@ export default function ClassroomPage() {
   const seatHostnames = useTeacherStore((s) => s.seatHostnames);
   const machines = useTeacherStore((s) => s.machines);
   const presence = useTeacherStore((s) => s.presence);
-  const lessonActive = useTeacherStore((s) => s.lessonActive);
   const lessonTopic = useTeacherStore((s) => s.lessonTopic);
   const applyClassroom = useTeacherStore((s) => s.applyClassroom);
   const [query, setQuery] = useState('');
@@ -135,11 +133,6 @@ export default function ClassroomPage() {
         <div className="page-bar-left"><h1>{t('ui.common.classroom')}</h1></div>
         <div className="page-bar-actions">
           <Button onClick={openDescription}>{t('ui.teacher.classroom.courseDescription')}</Button>
-          {lessonActive ? (
-            <Button danger loading={busy} onClick={() => run(() => API.endLesson(), t('ui.session.lessonOffHint'))}>{t('ui.teacher.classroom.endLesson')}</Button>
-          ) : (
-            <Button type="primary" loading={busy} onClick={() => run(() => API.startLesson(), t('ui.session.lessonOnWithTime', cls))}>{t('ui.teacher.classroom.startLesson')}</Button>
-          )}
         </div>
       </header>
 

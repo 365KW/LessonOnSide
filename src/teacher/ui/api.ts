@@ -82,8 +82,6 @@ export const API = {
   update(body: ClassroomUpdate) { return request<ClassroomSnapshot>('/api/classroom', { method: 'PUT', body }); },
   settings() { return request<SettingsInfo>('/api/settings'); },
   updateSettings(body: Partial<SettingsInfo>) { return request<SettingsInfo>('/api/settings', { method: 'PUT', body }); },
-  startLesson() { return request<ClassroomSnapshot>('/api/classroom/lesson/start', { method: 'POST' }); },
-  endLesson() { return request<ClassroomSnapshot>('/api/classroom/lesson/end', { method: 'POST' }); },
   createCode(ttlMinutes: number) { return request<AccessCode>('/api/codes', { method: 'POST', body: { ttlMinutes } }); },
   revokeCode(id: number) { return request<{ ok: boolean; id: number }>(`/api/codes/${id}/revoke`, { method: 'POST' }); },
   createClass(body: ClassInput) { return request<ClassInfo>('/api/classes', { method: 'POST', body }); },
@@ -138,7 +136,9 @@ export const API = {
   typingArticles() { return request<{ articles: TypingArticle[] }>('/api/typing/articles'); },
   createTypingArticle(body: TypingArticleInput) { return request<TypingArticle>('/api/typing/articles', { method: 'POST', body }); },
   deleteTypingArticle(id: number) { return request<{ ok: boolean; id: number }>(`/api/typing/articles/${id}`, { method: 'DELETE' }); },
-  typingSessions() { return request<{ sessions: TypingSessionInfo[] }>('/api/typing/sessions'); },
+  typingSessions(classId?: number) {
+    return request<{ sessions: TypingSessionInfo[] }>(`/api/typing/sessions${classId ? `?classId=${classId}` : ''}`);
+  },
   typingConfig() { return request<TypingSessionConfig>('/api/typing/config'); },
   saveTypingConfig(body: TypingSessionConfig) { return request<TypingSessionConfig>('/api/typing/config', { method: 'PUT', body }); },
   startTyping(body: TypingSessionConfig) { return request<TypingSessionInfo>('/api/typing/sessions', { method: 'POST', body }); },

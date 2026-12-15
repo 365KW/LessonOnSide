@@ -108,8 +108,6 @@ export type ClassroomSnapshot = {
   seatRows: number;
   seatLayout?: string;
   lessonTopic: string;
-  lessonActive: boolean;
-  lessonStartedAt?: string;
   updatedAt: string;
   classes?: ClassInfo[];
   seats?: SeatInfo[];
@@ -220,6 +218,8 @@ export type GuideResultRow = {
   blockCount: number;
   completed: boolean;
   submittedAt: string;
+  classId: number;
+  className: string;
 };
 
 export type QuizBlank = { id: number; answers: string[] };
@@ -277,6 +277,8 @@ export type QuizResultRow = {
   moduleCount: number;
   score?: number;
   submittedAt: string;
+  classId: number;
+  className: string;
 };
 
 export type TypingArticle = {
@@ -469,7 +471,6 @@ export type StudentLoginResponse = {
 
 export type StatusResponse = {
   class: { id: number; name: string };
-  lessonActive: boolean;
 };
 
 export type SettingsInfo = {

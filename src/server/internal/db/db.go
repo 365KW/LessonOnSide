@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	_ "embed"
 	"fmt"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -33,11 +32,12 @@ func Open(path string) (*sql.DB, error) {
 		return nil, err
 	}
 
-	dsn := (&url.URL{
-		Scheme:   "file",
-		Path:     abs,
-		RawQuery: "_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)&_pragma=synchronous(NORMAL)",
-	}).String()
+	slash := filepath.ToSlash(abs)
+	if !strings.HasPrefix(slash, "/") {
+		slash = "/" + slash
+	}
+	dsn := "file://" + slash +
+		"?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)&_pragma=synchronous(NORMAL)"
 
 	database, err := sql.Open("sqlite", dsn)
 	if err != nil {
@@ -92,6 +92,10 @@ var migrations = [][]string{
 	{
 		`ALTER TABLE session ADD COLUMN expires_at TEXT`,
 	},
+	{
+		`ALTER TABLE classroom_state DROP COLUMN lesson_active`,
+		`DELETE FROM app_setting WHERE key = 'lesson_started_at'`,
+	},
 }
 
 func migrate(ctx context.Context, database *sql.DB) error {
@@ -116,7 +120,8 @@ func migrate(ctx context.Context, database *sql.DB) error {
 		}
 		for _, statement := range migrations[next-2] {
 			if _, err := tx.ExecContext(ctx, statement); err != nil {
-				if strings.Contains(err.Error(), "duplicate column name") {
+				if strings.Contains(err.Error(), "duplicate column name") ||
+					(strings.Contains(err.Error(), "no such column") && strings.Contains(statement, "DROP COLUMN")) {
 					continue
 				}
 				tx.Rollback()
@@ -139,71 +144,18 @@ func seed(ctx context.Context, database *sql.DB) error {
 	if err := database.QueryRowContext(ctx, `SELECT COUNT(*) FROM teacher`).Scan(&teachers); err != nil {
 		return err
 	}
+	if teachers > 0 {
+		return nil
+	}
 
-	tx, err := database.BeginTx(ctx, nil)
+	teacherHash, err := auth.HashPassword(SeedPassword)
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
-
-	if teachers == 0 {
-		teacherHash, err := auth.HashPassword(SeedPassword)
-		if err != nil {
-			return err
-		}
-		now := time.Now().UTC().Format(time.RFC3339)
-		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO teacher(username, display_name, password_hash, role, created_at)
-			 VALUES (?, ?, ?, 'teacher', ?)`,
-			"teacher", "Teacher", teacherHash, now,
-		); err != nil {
-			return err
-		}
-
-		for seat := 1; seat <= 60; seat++ {
-			label := fmt.Sprintf("Machine %02d", seat)
-			if _, err := tx.ExecContext(ctx,
-				`INSERT INTO machine(seat_no, label) VALUES (?, ?)`, seat, label,
-			); err != nil {
-				return err
-			}
-		}
-
-		for _, cls := range []string{"Class 01", "Class 02"} {
-			if _, err := tx.ExecContext(ctx,
-				`INSERT INTO class(grade, name, room, created_at) VALUES ('', ?, '', ?)`,
-				cls, now,
-			); err != nil {
-				return err
-			}
-		}
-
-		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO classroom_state(id, class_id, lesson_topic, lesson_active, updated_at)
-			 SELECT 1, id, '', 0, ? FROM class ORDER BY id LIMIT 1`,
-			now,
-		); err != nil {
-			return err
-		}
-	}
-
-	// Every seat has a computer-name slot; the teacher fills it in seat order.
-	for seat := 1; seat <= 60; seat++ {
-		if _, err := tx.ExecContext(ctx,
-			`INSERT OR IGNORE INTO machine_identity(seat_no, hostname) VALUES (?, '')`, seat,
-		); err != nil {
-			return err
-		}
-	}
-
-	if _, err := tx.ExecContext(ctx,
-		`INSERT OR IGNORE INTO app_setting(key, value) VALUES ('seat_columns', '10')`); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx,
-		`INSERT OR IGNORE INTO app_setting(key, value) VALUES ('seat_rows', '6')`); err != nil {
-		return err
-	}
-
-	return tx.Commit()
+	_, err = database.ExecContext(ctx,
+		`INSERT INTO teacher(username, display_name, password_hash, role, created_at)
+		 VALUES (?, ?, ?, 'teacher', ?)`,
+		"teacher", "Teacher", teacherHash, time.Now().UTC().Format(time.RFC3339),
+	)
+	return err
 }

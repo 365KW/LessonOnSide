@@ -28,7 +28,7 @@ export default function LoginPage() {
   const [busy, setBusy] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [enrollVisible, setEnrollVisible] = useState(false);
-  const [status, setStatus] = useState<{ cls: string; active: boolean } | null>(null);
+  const [status, setStatus] = useState<{ cls: string } | null>(null);
   const [offline, setOffline] = useState(false);
 
   useEffect(() => {
@@ -37,7 +37,7 @@ export default function LoginPage() {
       try {
         const data = await API.status();
         if (!alive) return;
-        setStatus({ cls: (data.class && data.class.name) || 'Class', active: Boolean(data.lessonActive) });
+        setStatus({ cls: (data.class && data.class.name) || 'Class' });
         setOffline(false);
       } catch (_) {
         if (alive) setOffline(true);
@@ -137,10 +137,9 @@ export default function LoginPage() {
     <section className="login-screen">
       <header className="login-head">
         <button className="login-logo" type="button" onClick={() => setSettingsOpen(true)} title={t('ui.common.settings')} aria-label={t('ui.common.settings')}><GearIcon width={18} height={18} /></button>
-        <span className={`class-pill${status && status.active ? ' open' : ''}`} title={t('ui.student.login.currentClassHint')}>
+        <span className="class-pill" title={t('ui.student.login.currentClassHint')}>
           <GridIcon width={15} height={15} />
-          <span>{offline ? t('ui.connection.offline') : status ? `${status.cls} · ${t(status.active ? 'ui.session.lessonOpen' : 'ui.session.lessonClosed')}` : t('ui.connection.checking')}</span>
-          <i className="class-dot" />
+          <span>{offline ? t('ui.connection.offline') : status ? status.cls : t('ui.connection.checking')}</span>
         </span>
       </header>
 

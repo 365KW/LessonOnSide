@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -15,6 +16,34 @@ type machineLookup struct {
 	Seat        int
 	Label       string
 	Fingerprint string
+}
+
+func (s *Server) ensureSeatRows(ctx context.Context, count int) error {
+	if count < 1 {
+		return nil
+	}
+	if count > 60 {
+		count = 60
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for seat := 1; seat <= count; seat++ {
+		if _, err := tx.ExecContext(ctx,
+			`INSERT OR IGNORE INTO machine(seat_no, label) VALUES (?, ?)`,
+			seat, fmt.Sprintf("Machine %02d", seat),
+		); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx,
+			`INSERT OR IGNORE INTO machine_identity(seat_no, hostname) VALUES (?, '')`, seat,
+		); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 func (s *Server) machineByHostname(ctx context.Context, hostname string) (machineLookup, error) {
@@ -126,6 +155,11 @@ func (s *Server) handleSetMachineHostname(w http.ResponseWriter, r *http.Request
 	if !ok {
 		return
 	}
+	if err := s.ensureSeatRows(r.Context(), seat); err != nil {
+		slog.Error("ensure seat rows", "error", err)
+		writeError(w, http.StatusInternalServerError, "internal_error", "Could not save the computer name.")
+		return
+	}
 	var req struct {
 		Hostname string `json:"hostname"`
 	}
@@ -218,6 +252,12 @@ func (s *Server) handleBulkMachineHostnames(w http.ResponseWriter, r *http.Reque
 		seen[key] = index
 	}
 
+	if err := s.ensureSeatRows(r.Context(), s.readSeatCount(r.Context())); err != nil {
+		slog.Error("ensure seat rows", "error", err)
+		writeError(w, http.StatusInternalServerError, "internal_error", "Could not save the computer roster.")
+		return
+	}
+
 	tx, err := s.db.BeginTx(r.Context(), nil)
 	if err != nil {
 		slog.Error("bulk hostname tx", "error", err)
@@ -266,6 +306,11 @@ func (s *Server) handleResetMachineFingerprint(w http.ResponseWriter, r *http.Re
 	}
 	seat, ok := s.seatPath(r.Context(), w, r)
 	if !ok {
+		return
+	}
+	if err := s.ensureSeatRows(r.Context(), seat); err != nil {
+		slog.Error("ensure seat rows", "error", err)
+		writeError(w, http.StatusInternalServerError, "internal_error", "Could not reset the fingerprint.")
 		return
 	}
 	result, err := s.db.ExecContext(r.Context(),

@@ -1,5 +1,5 @@
 import { Button, Input, InputNumber, Modal, Select, Tooltip } from 'antd';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { apiMessage } from '../../../shared/errors';
 import {
@@ -19,26 +19,6 @@ import { API } from '../api';
 import { useTeacherEvents } from '../events';
 import { useTeacherStore } from '../store';
 
-function formatElapsed(ms: number) {
-  const total = Math.max(0, Math.floor(ms / 1000));
-  const h = Math.floor(total / 3600);
-  const m = Math.floor((total % 3600) / 60);
-  const sec = total % 60;
-  const mm = String(m).padStart(2, '0');
-  const ss = String(sec).padStart(2, '0');
-  return h ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
-}
-
-function useNow(active: boolean) {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (!active) return;
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [active]);
-  return now;
-}
-
 const NAV_ITEMS = [
   { to: '/classroom', key: 'Classroom', icon: <GridIcon /> },
   { to: '/manage', key: 'Management', icon: <SlidersIcon />, dot: 'manage' },
@@ -53,8 +33,6 @@ export default function AppLayout() {
   const { t, lang, setLang } = useI18n();
   const navigate = useNavigate();
   const teacherName = useTeacherStore((s) => s.teacherName);
-  const lessonActive = useTeacherStore((s) => s.lessonActive);
-  const lessonStartedAt = useTeacherStore((s) => s.lessonStartedAt);
   const enrollmentRequests = useTeacherStore((s) => s.enrollmentRequests);
   const reset = useTeacherStore((s) => s.reset);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -65,9 +43,6 @@ export default function AppLayout() {
   const [homeworkMaxMb, setHomeworkMaxMb] = useState(10);
   const [settingsNote, setSettingsNote] = useState('');
   const connected = useTeacherEvents(true);
-  const now = useNow(lessonActive);
-  const started = lessonStartedAt ? Date.parse(lessonStartedAt) : NaN;
-  const timer = lessonActive && !Number.isNaN(started) ? formatElapsed(now - started) : '';
   const displayName = teacherName || 'Teacher';
 
   async function changePassword() {
@@ -120,10 +95,9 @@ export default function AppLayout() {
           <span className="teacher-name">{displayName}</span>
         </div>
         <div className="topbar-right">
-          <span className={`session-connection${lessonActive ? ' lesson-on' : ''}`} title={`${t(lessonActive ? 'ui.session.classOpen' : 'ui.session.classClosed')} · ${t(connected ? 'ui.common.live' : 'ui.connection.reconnecting')}`}>
+          <span className={`session-connection${connected ? ' online' : ''}`} title={t(connected ? 'ui.common.live' : 'ui.connection.reconnecting')}>
             <i className="status-dot" aria-hidden="true" />
-            <span>{t(lessonActive ? 'ui.session.classOpen' : 'ui.session.classClosed')}</span>
-            {timer ? <span className="lesson-timer">{timer}</span> : null}
+            <span>{t(connected ? 'ui.common.live' : 'ui.connection.reconnecting')}</span>
           </span>
         </div>
       </header>

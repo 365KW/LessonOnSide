@@ -44,7 +44,7 @@ export async function pingTeacher(raw: string, timeout = 4000): Promise<StatusRe
     const res = await fetch(teacherBase(raw) + '/api/status', { signal: controller.signal });
     if (!res.ok) throw new Error(`Request failed (${res.status})`);
     const data: unknown = await res.json().catch(() => null);
-    if (!data || typeof data !== 'object' || !('class' in data) || !('lessonActive' in data)) {
+    if (!data || typeof data !== 'object' || !('class' in data)) {
       throw new Error('Not a LessonOnSide server');
     }
     return data as StatusResponse;

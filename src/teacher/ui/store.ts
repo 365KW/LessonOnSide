@@ -30,8 +30,6 @@ type TeacherStore = {
   seatLayout: string;
   seatHostnames: Record<number, string>;
   lessonTopic: string;
-  lessonActive: boolean;
-  lessonStartedAt: string;
   machines: string[];
   classes: ClassInfo[];
   presence: PresenceInfo[];
@@ -74,8 +72,6 @@ export const useTeacherStore = create<TeacherStore>()(
       seatLayout: '',
       seatHostnames: {},
       lessonTopic: '',
-      lessonActive: false,
-      lessonStartedAt: '',
       machines: DEFAULT_MACHINES,
       classes: [],
       presence: [],
@@ -112,8 +108,6 @@ export const useTeacherStore = create<TeacherStore>()(
             return map;
           }, {}),
           lessonTopic: snap.lessonTopic || '',
-          lessonActive: Boolean(snap.lessonActive),
-          lessonStartedAt: snap.lessonStartedAt || '',
           machines: seats.length ? seats.map((seat) => seat.machine) : get().machines,
           classes: Array.isArray(snap.classes) ? snap.classes : get().classes,
           enrollmentRequests: Array.isArray(snap.enrollmentRequests) ? snap.enrollmentRequests : [],
@@ -132,8 +126,6 @@ export const useTeacherStore = create<TeacherStore>()(
         seatLayout: '',
         seatHostnames: {},
         lessonTopic: '',
-        lessonActive: false,
-        lessonStartedAt: '',
         machines: DEFAULT_MACHINES,
         classes: [],
         presence: [],

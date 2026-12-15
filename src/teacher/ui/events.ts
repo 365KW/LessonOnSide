@@ -26,7 +26,7 @@ export function useTeacherEvents(enabled: boolean) {
     source.onopen = () => setConnected(true);
     source.onerror = () => setConnected(false);
     [
-      'classroom.updated', 'lesson.started', 'lesson.ended', 'student.online', 'student.offline',
+      'classroom.updated', 'student.online', 'student.offline',
       'student.updated', 'machine.updated', 'enrollment.requested', 'enrollment.resolved',
       'message.new', 'mute.updated', 'quick-response.started', 'quick-response.answered', 'quick-response.ended',
       'typing.started', 'typing.updated', 'typing.ended', 'typing.result',

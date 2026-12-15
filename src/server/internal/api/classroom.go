@@ -48,8 +48,6 @@ type classroomSnapshot struct {
 	SeatColumns        int                     `json:"seatColumns"`
 	SeatRows           int                     `json:"seatRows"`
 	LessonTopic        string                  `json:"lessonTopic"`
-	LessonActive       bool                    `json:"lessonActive"`
-	LessonStartedAt    string                  `json:"lessonStartedAt,omitempty"`
 	UpdatedAt          string                  `json:"updatedAt"`
 	Classes            []classInfo             `json:"classes,omitempty"`
 	Seats              []seatInfo              `json:"seats,omitempty"`
@@ -64,8 +62,6 @@ type classroomState struct {
 	SeatColumns     int
 	SeatRows        int
 	LessonTopic     string
-	LessonActive    bool
-	LessonStartedAt string
 	UpdatedAt       string
 }
 
@@ -159,23 +155,27 @@ func (s *Server) readClassroom(ctx context.Context) (classroomState, error) {
 	var st classroomState
 	err := s.db.QueryRowContext(ctx,
 		`SELECT c.id, c.grade, c.name, c.room,
-		        cs.lesson_topic, cs.lesson_active, cs.updated_at
+		        cs.lesson_topic, cs.updated_at
 		   FROM classroom_state cs JOIN class c ON c.id = cs.class_id
 		  WHERE cs.id = 1`,
 	).Scan(&st.Class.ID, &st.Class.Grade, &st.Class.Name, &st.Class.Room,
-		&st.LessonTopic, &st.LessonActive, &st.UpdatedAt)
+		&st.LessonTopic, &st.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = s.db.QueryRowContext(ctx,
 			`SELECT id, grade, name, room FROM class ORDER BY id LIMIT 1`,
 		).Scan(&st.Class.ID, &st.Class.Grade, &st.Class.Name, &st.Class.Room)
+		st.UpdatedAt = now()
+		if err == nil {
+			_, err = s.db.ExecContext(ctx,
+				`INSERT OR IGNORE INTO classroom_state(id, class_id, lesson_topic, updated_at)
+				 VALUES (1, ?, '', ?)`, st.Class.ID, st.UpdatedAt,
+			)
+		} else if errors.Is(err, sql.ErrNoRows) {
+			err = nil
+		}
 		if err != nil {
 			return st, err
 		}
-		st.UpdatedAt = now()
-		_, err = s.db.ExecContext(ctx,
-			`INSERT INTO classroom_state(id, class_id, lesson_topic, lesson_active, updated_at)
-			 VALUES (1, ?, '', 0, ?)`, st.Class.ID, st.UpdatedAt,
-		)
 	}
 	settings := s.readSettings(ctx)
 	st.SeatColumns = settingInt(settings, "seat_columns", 10, 1, 20)
@@ -184,7 +184,6 @@ func (s *Server) readClassroom(ctx context.Context) (classroomState, error) {
 	if st.SeatCount < 1 || st.SeatCount > 60 {
 		st.SeatCount = 60
 	}
-	st.LessonStartedAt = settings["lesson_started_at"]
 	return st, err
 }
 
@@ -199,8 +198,6 @@ func (s *Server) snapshotFor(ctx context.Context, viewer session) (*classroomSna
 		SeatColumns:     st.SeatColumns,
 		SeatRows:        st.SeatRows,
 		LessonTopic:     st.LessonTopic,
-		LessonActive:    st.LessonActive,
-		LessonStartedAt: st.LessonStartedAt,
 		UpdatedAt:       st.UpdatedAt,
 	}
 
@@ -419,7 +416,6 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 			"id":   state.Class.ID,
 			"name": state.Class.Name,
 		},
-		"lessonActive": state.LessonActive,
 	})
 }
 
@@ -528,6 +524,14 @@ func (s *Server) handleUpdateClassroom(w http.ResponseWriter, r *http.Request, s
 		}
 	}
 
+	if layoutChanged {
+		if err := s.ensureSeatRows(r.Context(), nextSeatCount); err != nil {
+			slog.Error("ensure seat rows", "error", err)
+			writeError(w, http.StatusInternalServerError, "internal_error", "Could not save the seat layout.")
+			return
+		}
+	}
+
 	tx, err := s.db.BeginTx(r.Context(), nil)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", "Could not save the classroom.")
@@ -536,19 +540,12 @@ func (s *Server) handleUpdateClassroom(w http.ResponseWriter, r *http.Request, s
 	defer tx.Rollback()
 
 	if classChanged {
-		// A different class always starts closed; old student sessions
-		// must sign in again against the new class roster.
+		// Old student sessions must sign in again against the new class roster.
 		if _, err := tx.ExecContext(r.Context(), `DELETE FROM session WHERE role = 'student'`); err != nil {
 			slog.Error("clear student sessions", "error", err)
 			writeError(w, http.StatusInternalServerError, "internal_error", "Could not switch the class.")
 			return
 		}
-		if _, err := tx.ExecContext(r.Context(),
-			`DELETE FROM app_setting WHERE key = 'lesson_started_at'`); err != nil {
-			writeError(w, http.StatusInternalServerError, "internal_error", "Could not switch the class.")
-			return
-		}
-		st.LessonActive = false
 	}
 	saveSetting := func(key string, value int) error {
 		_, err := tx.ExecContext(r.Context(),
@@ -574,13 +571,20 @@ func (s *Server) handleUpdateClassroom(w http.ResponseWriter, r *http.Request, s
 		st.SeatCount = nextSeatCount
 	}
 
-	if _, err := tx.ExecContext(r.Context(),
-		`UPDATE classroom_state SET class_id = ?, lesson_topic = ?, lesson_active = ?, updated_at = ? WHERE id = 1`,
-		next.ID, st.LessonTopic, boolInt(st.LessonActive), now(),
-	); err != nil {
-		slog.Error("update classroom", "error", err)
-		writeError(w, http.StatusInternalServerError, "internal_error", "Could not save the classroom.")
-		return
+	if next.ID != 0 {
+		if _, err := tx.ExecContext(r.Context(),
+			`INSERT INTO classroom_state(id, class_id, lesson_topic, updated_at)
+			 VALUES (1, ?, ?, ?)
+			 ON CONFLICT(id) DO UPDATE SET
+			   class_id = excluded.class_id,
+			   lesson_topic = excluded.lesson_topic,
+			   updated_at = excluded.updated_at`,
+			next.ID, st.LessonTopic, now(),
+		); err != nil {
+			slog.Error("update classroom", "error", err)
+			writeError(w, http.StatusInternalServerError, "internal_error", "Could not save the classroom.")
+			return
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		slog.Error("commit classroom", "error", err)
@@ -595,68 +599,10 @@ func (s *Server) handleUpdateClassroom(w http.ResponseWriter, r *http.Request, s
 		"classId":      next.ID,
 		"className":    next.Name,
 		"lessonTopic":  st.LessonTopic,
-		"lessonActive": st.LessonActive,
 		"seatCount":    st.SeatCount,
 		"seatColumns":  st.SeatColumns,
 		"seatRows":     st.SeatRows,
 	})
-	s.respondClassroom(w, r, sess)
-}
-
-func (s *Server) handleStartLesson(w http.ResponseWriter, r *http.Request, sess session) {
-	if !requireTeacher(w, sess) {
-		return
-	}
-	s.setLessonActive(w, r, sess, true)
-}
-
-func (s *Server) handleEndLesson(w http.ResponseWriter, r *http.Request, sess session) {
-	if !requireTeacher(w, sess) {
-		return
-	}
-	s.setLessonActive(w, r, sess, false)
-}
-
-func (s *Server) setLessonActive(w http.ResponseWriter, r *http.Request, sess session, active bool) {
-	st, err := s.readClassroom(r.Context())
-	if err != nil {
-		slog.Error("read classroom", "error", err)
-		writeError(w, http.StatusInternalServerError, "internal_error", "Could not read the classroom.")
-		return
-	}
-	if st.LessonActive != active {
-		if active {
-			if err := s.writeStringSetting(r.Context(), "lesson_started_at", now()); err != nil {
-				slog.Error("save lesson start", "error", err)
-				writeError(w, http.StatusInternalServerError, "internal_error", "Could not change the lesson state.")
-				return
-			}
-		} else if err := s.writeStringSetting(r.Context(), "lesson_started_at", ""); err != nil {
-			slog.Error("clear lesson start", "error", err)
-			writeError(w, http.StatusInternalServerError, "internal_error", "Could not change the lesson state.")
-			return
-		}
-		if _, err := s.db.ExecContext(r.Context(),
-			`UPDATE classroom_state SET lesson_active = ?, updated_at = ? WHERE id = 1`,
-			boolInt(active), now(),
-		); err != nil {
-			slog.Error("set lesson active", "error", err)
-			writeError(w, http.StatusInternalServerError, "internal_error", "Could not change the lesson state.")
-			return
-		}
-		if !active {
-			s.endLiveActivities(r.Context(), st.Class.ID)
-		}
-		typeName := "lesson.ended"
-		if active {
-			typeName = "lesson.started"
-		}
-		s.publish(r.Context(), typeName, map[string]any{
-			"classId":     st.Class.ID,
-			"className":   st.Class.Name,
-			"lessonTopic": st.LessonTopic,
-		})
-	}
 	s.respondClassroom(w, r, sess)
 }
 
@@ -692,19 +638,6 @@ func (s *Server) endLiveActivities(ctx context.Context, classID int64) {
 func requireTeacher(w http.ResponseWriter, sess session) bool {
 	if sess.Role != "teacher" {
 		writeError(w, http.StatusForbidden, "forbidden", "Teacher account required.")
-		return false
-	}
-	return true
-}
-
-func (s *Server) requireLessonActive(w http.ResponseWriter, r *http.Request) bool {
-	state, err := s.readClassroom(r.Context())
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal_error", "Could not read the classroom.")
-		return false
-	}
-	if !state.LessonActive {
-		writeError(w, http.StatusConflict, "lesson_inactive", "The lesson is not open.")
 		return false
 	}
 	return true

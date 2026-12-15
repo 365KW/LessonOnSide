@@ -1,4 +1,4 @@
-import { App as AntApp, Button, Empty, Input, Modal, Radio, Segmented, Select, Tag } from 'antd';
+import { App as AntApp, Button, Empty, Input, Modal, Radio, Segmented, Select, Tabs, Tag } from 'antd';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { loadDraft, saveDraft } from '../../../shared/draft';
 import { apiMessage, errorMessage } from '../../../shared/errors';
@@ -16,8 +16,8 @@ const STATUS_LABEL: Record<string, string> = { draft: 'ui.common.draft', archive
 const DRAFT_KEY = 'los-guide-editor-draft-v1';
 const KINDS = ['text', 'html', 'fill', 'choice'];
 
-function normalize(saved: StoredDraft | null): GuideDraft | null {
-  if (!saved || saved.status !== 'draft') return null;
+function normalize(saved: StoredDraft | null, allowPublished = false): GuideDraft | null {
+  if (!saved || (!allowPublished && saved.status !== 'draft')) return null;
   let blocks: GuideBlock[] = [];
   let advanced = Boolean(saved.advanced);
   let json = saved.json || '';
@@ -43,7 +43,6 @@ export default function GuidesPage() {
   const guides = useTeacherStore((s) => s.guides);
   const classId = useTeacherStore((s) => s.classId);
   const classes = useTeacherStore((s) => s.classes);
-  const lessonActive = useTeacherStore((s) => s.lessonActive);
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState('all');
   const [draft, setDraftState] = useState<GuideDraft | null>(() => normalize(loadDraft<StoredDraft>(DRAFT_KEY)));
@@ -60,6 +59,8 @@ export default function GuidesPage() {
   const studentOptions = Object.entries(currentClass && currentClass.students ? currentClass.students : {})
     .map(([value, label]) => ({ value: Number(value), label: String(label) }));
   const [busy, setBusy] = useState(false);
+  const [viewTab, setViewTab] = useState('content');
+  const [resultClass, setResultClass] = useState(0);
 
   async function load() {
     try {
@@ -82,11 +83,28 @@ export default function GuidesPage() {
     .filter((guide) => filter === 'all' || guide.status === filter)
     .filter((guide) => !query.trim() || String(guide.title || '').toLowerCase().includes(query.trim().toLowerCase())), [guides, filter, query]);
 
+  const resultClasses = useMemo(() => {
+    const map = new Map<number, string>();
+    results.forEach((row) => {
+      const id = Number(row.classId) || 0;
+      if (id) map.set(id, row.className || String(id));
+    });
+    return Array.from(map, ([value, label]) => ({ value, label }));
+  }, [results]);
+  const activeResultClass = resultClasses.some((item) => item.value === resultClass) ? resultClass : (resultClasses[0]?.value || 0);
+  const latestResults = useMemo(() => {
+    const scoped = results.filter((row) => !activeResultClass || Number(row.classId) === activeResultClass);
+    const latest = scoped.reduce((max, row) => Math.max(max, Number(row.assignmentId) || 0), 0);
+    return scoped.filter((row) => Number(row.assignmentId) === latest);
+  }, [results, activeResultClass]);
+
   async function openEditor(id: number) {
     try {
       const guide = await API.getGuide(id);
-      setDraft(normalize({ id: guide.id, title: guide.title, status: guide.status, blocks: Array.isArray(guide.blocks) ? guide.blocks : [] }));
+      setDraft(normalize({ id: guide.id, title: guide.title, status: guide.status, blocks: Array.isArray(guide.blocks) ? guide.blocks : [] }, true));
       setNote('');
+      setViewTab('content');
+      setResultClass(0);
       setPublishTarget('class');
       setPublishIds([]);
       setResults([]);
@@ -394,6 +412,98 @@ export default function GuidesPage() {
 
   if (draft) {
     const readonly = draft.status !== 'draft';
+    const paper = (
+      <article className="editor-paper">
+        <div className="form-field">
+          <label>{t('ui.common.title')}</label>
+          <Input disabled={readonly} value={draft.title} onChange={(event) => setDraft({ ...draft, title: event.target.value })} />
+        </div>
+
+        {draft.advanced ? (
+          <div className="form-field">
+            <label>{t('ui.teacher.guides.advancedJson')}</label>
+            <p className="hint">{t('ui.teacher.guides.jsonHint')}</p>
+            <Input.TextArea disabled={readonly} rows={14} value={draft.json} onChange={(event) => setDraft({ ...draft, json: event.target.value })} />
+          </div>
+        ) : (
+          <div className="block-list">
+            {draft.blocks.map((block, index) => (
+              <section className="block-card" key={index}>
+                <header className="block-head">
+                  <strong>{index + 1}</strong>
+                  <Select
+                    disabled={readonly}
+                    value={block.kind || 'text'}
+                    onChange={(value) => changeKind(index, value)}
+                    options={KINDS.map((kind) => ({ value: kind, label: t(`ui.teacher.guides.kind.${kind}`) }))}
+                    style={{ width: 160 }}
+                  />
+                  {!readonly ? (
+                    <div className="block-actions">
+                      <Button size="small" disabled={index === 0} onClick={() => moveBlock(index, -1)} aria-label={t('ui.teacher.guides.moveUp')}>↑</Button>
+                      <Button size="small" disabled={index === draft.blocks.length - 1} onClick={() => moveBlock(index, 1)} aria-label={t('ui.teacher.guides.moveDown')}>↓</Button>
+                      <Button size="small" danger onClick={() => removeBlock(index)} aria-label={t('ui.teacher.guides.removeBlock')}>×</Button>
+                    </div>
+                  ) : null}
+                </header>
+                {renderBlockFields(block, index, readonly)}
+              </section>
+            ))}
+            {!draft.blocks.length ? <p className="hint">{t('ui.teacher.guides.noBlocks')}</p> : null}
+            {!readonly ? <Button onClick={addBlock}>+ {t('ui.teacher.guides.addBlock')}</Button> : null}
+          </div>
+        )}
+
+        {!readonly ? (
+          <>
+            <Segmented
+              value={draft.advanced ? 'json' : 'blocks'}
+              onChange={(value) => { if ((value === 'json') !== draft.advanced) toggleAdvanced(); }}
+              options={[
+                { value: 'blocks', label: t('ui.teacher.guides.blocksTitle') },
+                { value: 'json', label: t('ui.teacher.guides.advancedJson') }
+              ]}
+            />
+            <div className="inline-actions">
+              <Button type="primary" loading={busy} onClick={save}>{t('ui.common.save')}</Button>
+              <Button loading={busy} onClick={openPublish}>{t('ui.teacher.guides.publish')}</Button>
+            </div>
+          </>
+        ) : null}
+        <div className="settings-note">{note}</div>
+      </article>
+    );
+    const resultsPaper = (
+      <article className="editor-paper">
+        <div className="form-field">
+          <label>{t('ui.common.class')}</label>
+          <Select
+            value={activeResultClass || null}
+            onChange={setResultClass}
+            options={resultClasses}
+            placeholder={t('ui.teacher.guides.noAssignments')}
+            style={{ minWidth: 220 }}
+          />
+          <span className="hint">{t('ui.teacher.guides.latestOnly')}</span>
+        </div>
+        <div className="table-wrap">
+          <table className="record-table manage-table">
+            <thead><tr><th>{t('ui.teacher.guides.student')}</th><th className="rank">{t('ui.common.seat')}</th><th>{t('ui.teacher.guides.progress')}</th><th>{t('ui.teacher.guides.submitted')}</th></tr></thead>
+            <tbody>
+              {latestResults.map((row) => (
+                <tr key={`${row.assignmentId}-${row.studentId}`}>
+                  <td>{row.studentName}</td>
+                  <td className="rank">{pad(row.seat)}</td>
+                  <td>{row.completed ? t('ui.common.completed') : `${row.blockIndex} / ${row.blockCount}`}</td>
+                  <td>{row.submittedAt ? formatTime(row.submittedAt) : t('ui.teacher.guides.notSubmitted')}</td>
+                </tr>
+              ))}
+              {!latestResults.length ? <tr><td colSpan={4} className="hint">{t('ui.teacher.guides.noAssignments')}</td></tr> : null}
+            </tbody>
+          </table>
+        </div>
+      </article>
+    );
     return (
       <section className="page active">
         <header className="guide-editor-bar">
@@ -404,89 +514,16 @@ export default function GuidesPage() {
           </div>
         </header>
         <div className="editor-scroll">
-          <article className="editor-paper">
-            <div className="form-field">
-              <label>{t('ui.common.title')}</label>
-              <Input disabled={readonly} value={draft.title} onChange={(event) => setDraft({ ...draft, title: event.target.value })} />
-            </div>
-
-            {draft.advanced ? (
-              <div className="form-field">
-                <label>{t('ui.teacher.guides.advancedJson')}</label>
-                <p className="hint">{t('ui.teacher.guides.jsonHint')}</p>
-                <Input.TextArea disabled={readonly} rows={14} value={draft.json} onChange={(event) => setDraft({ ...draft, json: event.target.value })} />
-              </div>
-            ) : (
-              <div className="block-list">
-                {draft.blocks.map((block, index) => (
-                  <section className="block-card" key={index}>
-                    <header className="block-head">
-                      <strong>{index + 1}</strong>
-                      <Select
-                        disabled={readonly}
-                        value={block.kind || 'text'}
-                        onChange={(value) => changeKind(index, value)}
-                        options={KINDS.map((kind) => ({ value: kind, label: t(`ui.teacher.guides.kind.${kind}`) }))}
-                        style={{ width: 160 }}
-                      />
-                      {!readonly ? (
-                        <div className="block-actions">
-                          <Button size="small" disabled={index === 0} onClick={() => moveBlock(index, -1)} aria-label={t('ui.teacher.guides.moveUp')}>↑</Button>
-                          <Button size="small" disabled={index === draft.blocks.length - 1} onClick={() => moveBlock(index, 1)} aria-label={t('ui.teacher.guides.moveDown')}>↓</Button>
-                          <Button size="small" danger onClick={() => removeBlock(index)} aria-label={t('ui.teacher.guides.removeBlock')}>×</Button>
-                        </div>
-                      ) : null}
-                    </header>
-                    {renderBlockFields(block, index, readonly)}
-                  </section>
-                ))}
-                {!draft.blocks.length ? <p className="hint">{t('ui.teacher.guides.noBlocks')}</p> : null}
-                {!readonly ? <Button onClick={addBlock}>+ {t('ui.teacher.guides.addBlock')}</Button> : null}
-              </div>
-            )}
-
-            {!readonly ? (
-              <Segmented
-                value={draft.advanced ? 'json' : 'blocks'}
-                onChange={(value) => { if ((value === 'json') !== draft.advanced) toggleAdvanced(); }}
-                options={[
-                  { value: 'blocks', label: t('ui.teacher.guides.blocksTitle') },
-                  { value: 'json', label: t('ui.teacher.guides.advancedJson') }
-                ]}
-              />
-            ) : null}
-
-            {readonly ? (
-              <div className="form-field">
-                <label>{t('ui.teacher.guides.results')}</label>
-                <div className="table-wrap">
-                  <table className="record-table manage-table">
-                    <thead><tr><th>{t('ui.teacher.guides.student')}</th><th className="rank">{t('ui.common.seat')}</th><th>{t('ui.teacher.guides.progress')}</th><th>{t('ui.teacher.guides.submitted')}</th></tr></thead>
-                    <tbody>
-                      {results.map((row) => (
-                        <tr key={`${row.assignmentId}-${row.studentId}`}>
-                          <td>{row.studentName}</td>
-                          <td className="rank">{pad(row.seat)}</td>
-                          <td>{row.completed ? t('ui.common.completed') : `${row.blockIndex} / ${row.blockCount}`}</td>
-                          <td>{row.submittedAt ? formatTime(row.submittedAt) : t('ui.teacher.guides.notSubmitted')}</td>
-                        </tr>
-                      ))}
-                      {!results.length ? <tr><td colSpan={4} className="hint">{t('ui.teacher.guides.noAssignments')}</td></tr> : null}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            ) : (
-              <>
-                <div className="inline-actions">
-                  <Button type="primary" loading={busy} onClick={save}>{t('ui.common.save')}</Button>
-                  <Button loading={busy} disabled={!lessonActive} onClick={openPublish}>{t('ui.teacher.guides.publish')}</Button>
-                </div>
-                {!lessonActive ? <p className="hint">{t('ui.teacher.guides.startLessonToPublish')}</p> : null}
-              </>
-            )}
-            <div className="settings-note">{note}</div>
-          </article>
+          {readonly ? (
+            <Tabs
+              activeKey={viewTab}
+              onChange={setViewTab}
+              items={[
+                { key: 'content', label: t('ui.common.content'), children: paper },
+                { key: 'results', label: t('ui.common.answers'), children: resultsPaper }
+              ]}
+            />
+          ) : paper}
         </div>
 
         <Modal

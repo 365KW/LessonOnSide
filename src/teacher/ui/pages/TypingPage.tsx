@@ -3,12 +3,12 @@ import { useEffect, useRef, useState } from 'react';
 import { apiMessage } from '../../../shared/errors';
 import { formatTime, downloadBlob } from '../../../shared/format';
 import { useI18n } from '../../../shared/i18n';
-import type { TypingSessionConfig } from '../../../shared/types';
+import type { TypingResultRow, TypingSessionConfig, TypingSessionInfo } from '../../../shared/types';
 import { API } from '../api';
 import { useLosRefresh } from '../events';
 import { useTeacherStore } from '../store';
 
-const TYPING_MODES: Record<string, string> = { fixed: 'ui.teacher.typing.fixedArticle', free: 'ui.teacher.typing.freeChoice', finger: 'ui.teacher.typing.fingerTraining' };
+const TYPING_MODES: Record<string, string> = { fixed: 'ui.teacher.typing.fixedArticle', free: 'ui.teacher.typing.freeTyping', finger: 'ui.teacher.typing.fingerTraining' };
 const RESULTS_REFRESH_MS = 5000;
 
 export default function TypingPage() {
@@ -16,8 +16,9 @@ export default function TypingPage() {
   const { message, modal } = AntApp.useApp();
   const articles = useTeacherStore((s) => s.typingArticles);
   const sessions = useTeacherStore((s) => s.typingSessions);
-  const results = useTeacherStore((s) => s.typingResults);
   const activeTyping = useTeacherStore((s) => s.activeTyping);
+  const classes = useTeacherStore((s) => s.classes);
+  const classId = useTeacherStore((s) => s.classId);
   const fileRef = useRef<HTMLInputElement>(null);
   const configLoaded = useRef(false);
   const [articleId, setArticleId] = useState<number>();
@@ -29,6 +30,11 @@ export default function TypingPage() {
   const [zhMax, setZhMax] = useState(20);
   const [charsPerLine, setCharsPerLine] = useState(80);
   const [note, setNote] = useState('');
+  const [tab, setTab] = useState('articles');
+  const [recordClass, setRecordClass] = useState(0);
+  const [recordSessions, setRecordSessions] = useState<TypingSessionInfo[]>([]);
+  const [recordSessionId, setRecordSessionId] = useState(0);
+  const [records, setRecords] = useState<TypingResultRow[]>([]);
 
   const active = sessions.find((item) => Number(item.id) === Number(activeTyping)) || null;
   const live = Boolean(active && !active.endedAt);
@@ -60,12 +66,6 @@ export default function TypingPage() {
           applyConfig(latest);
         }
       }
-      if (latest) {
-        const resultData = await API.typingResults(latest.id);
-        useTeacherStore.setState({ typingResults: Array.isArray(resultData.results) ? resultData.results : [] });
-      } else {
-        useTeacherStore.setState({ typingResults: [] });
-      }
     } catch (err) {
       message.error(apiMessage(err, t, API.base()));
     }
@@ -83,20 +83,48 @@ export default function TypingPage() {
     }
   }
 
+  async function loadRecords(classValue: number, sessionValue?: number) {
+    try {
+      const data = await API.typingSessions(classValue);
+      const list = Array.isArray(data.sessions) ? data.sessions : [];
+      setRecordSessions(list);
+      const chosen = sessionValue && list.some((item) => Number(item.id) === Number(sessionValue)) ? sessionValue : (list[0]?.id || 0);
+      setRecordSessionId(chosen);
+      if (!chosen) {
+        setRecords([]);
+        return;
+      }
+      const resultData = await API.typingResults(chosen);
+      setRecords(Array.isArray(resultData.results) ? resultData.results : []);
+    } catch (err) {
+      message.error(apiMessage(err, t, API.base()));
+    }
+  }
+
   useEffect(() => { load(); }, []);
-  useLosRefresh((type) => { if (type.startsWith('typing.')) load(); });
+  useEffect(() => {
+    if (!recordClass && classId) setRecordClass(classId);
+  }, [classId, recordClass]);
+  useEffect(() => {
+    if (tab !== 'records' || !recordClass) return;
+    loadRecords(recordClass);
+  }, [tab, recordClass]);
+  useLosRefresh((type) => {
+    if (!type.startsWith('typing.')) return;
+    load();
+    if (tab === 'records' && recordClass) loadRecords(recordClass, recordSessionId);
+  });
 
   useEffect(() => {
-    if (live) {
-      const timer = window.setInterval(async () => {
-        try {
-          const data = await API.typingResults(activeTyping);
-          useTeacherStore.setState({ typingResults: Array.isArray(data.results) ? data.results : [] });
-        } catch (_) {}
-      }, RESULTS_REFRESH_MS);
-      return () => window.clearInterval(timer);
-    }
-  }, [live, activeTyping]);
+    if (tab !== 'records' || !live || Number(recordSessionId) !== Number(activeTyping)) return;
+    const timer = window.setInterval(async () => {
+      try {
+        const data = await API.typingResults(recordSessionId);
+        setRecords(Array.isArray(data.results) ? data.results : []);
+      } catch (_) {}
+    }, RESULTS_REFRESH_MS);
+    return () => window.clearInterval(timer);
+  }, [tab, live, recordSessionId, activeTyping]);
 
   async function importArticle(file: File) {
     try {
@@ -135,15 +163,17 @@ export default function TypingPage() {
   }
 
   async function start() {
-    if (!articleId) {
+    if (mode !== 'free' && !articleId) {
       message.warning(t('ui.teacher.typing.addFirst'));
       return;
     }
     try {
-      const session = await API.startTyping({
-        articleId, mode, durationMinutes: duration || 10,
+      const config = {
+        articleId: mode === 'free' ? 0 : (articleId || 0), mode, durationMinutes: duration || 10,
         enMin, enMax, zhMin, zhMax, charsPerLine
-      });
+      };
+      await API.saveTypingConfig(config);
+      const session = await API.startTyping(config);
       useTeacherStore.setState({ activeTyping: session.id });
       await load();
       message.success(t('ui.teacher.typing.started'));
@@ -181,7 +211,7 @@ export default function TypingPage() {
     };
     const rows: (string | number)[][] = [
       [t('ui.common.student'), 'WPM', t('ui.common.correct'), t('ui.common.error'), t('ui.common.time')],
-      ...results.map((result) => [result.studentName, result.wpm, result.correct, result.errors, Math.round((result.elapsedMS || 0) / 1000)])
+      ...records.map((result) => [result.studentName, result.wpm, result.correct, result.errors, Math.round((result.elapsedMS || 0) / 1000)])
     ];
     const csv = rows.map((row) => row.map(cell).join(',')).join('\r\n');
     downloadBlob(new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' }), 'typing-records.csv');
@@ -234,15 +264,17 @@ export default function TypingPage() {
       <div className="card-head"><h2>{t('ui.teacher.typing.session')}</h2></div>
       <div className="typing-session-config">
         <div className="typing-config-grid">
-          <label className="form-field">
-            <span>{t('ui.common.article')}</span>
-            <Select
-              value={articleId}
-              onChange={setArticleId}
-              placeholder={t('ui.common.article')}
-              options={articles.map((article) => ({ value: article.id, label: article.title }))}
-            />
-          </label>
+          {mode !== 'free' ? (
+            <label className="form-field">
+              <span>{t('ui.common.article')}</span>
+              <Select
+                value={articleId}
+                onChange={setArticleId}
+                placeholder={t('ui.common.article')}
+                options={articles.map((article) => ({ value: article.id, label: article.title }))}
+              />
+            </label>
+          ) : null}
           <label className="form-field">
             <span>{t('ui.teacher.typing.mode')}</span>
             <Select value={mode} onChange={setMode} options={Object.entries(TYPING_MODES).map(([value, label]) => ({ value, label: t(label) }))} />
@@ -280,8 +312,8 @@ export default function TypingPage() {
           <p>{!active
             ? t('ui.teacher.typing.noSession')
             : active.endedAt
-              ? `${t('ui.common.ended')} · ${active.title}`
-              : `${active.title} · ${t(TYPING_MODES[active.mode] || active.mode)} · ${t(active.allowed ? 'ui.teacher.typing.allowed' : 'ui.teacher.typing.lockedSession')}`}</p>
+              ? `${t('ui.common.ended')} · ${active.mode === 'free' ? t('ui.teacher.typing.freeTyping') : active.title}`
+              : `${active.mode === 'free' ? t('ui.teacher.typing.freeTyping') : active.title} · ${t(TYPING_MODES[active.mode] || active.mode)} · ${t(active.allowed ? 'ui.teacher.typing.allowed' : 'ui.teacher.typing.lockedSession')}`}</p>
         </div>
         <div className="settings-control">
           <Button type="primary" onClick={start}>{t('ui.teacher.typing.startTyping')}</Button>
@@ -289,12 +321,42 @@ export default function TypingPage() {
           <Button disabled={!live} onClick={stop}>{t('ui.teacher.typing.stop')}</Button>
         </div>
       </div>
-      <div className="card-head typing-results-head"><h2>{t('ui.teacher.typing.records')}</h2><Button disabled={!results.length} onClick={exportResults}>{t('ui.teacher.typing.exportCsv')}</Button></div>
+    </section>
+  );
+
+  const recordsTab = (
+    <section className="card">
+      <div className="card-head">
+        <h2>{t('ui.teacher.typing.records')}</h2>
+        <Button disabled={!records.length} onClick={exportResults}>{t('ui.teacher.typing.exportCsv')}</Button>
+      </div>
+      <div className="inline-actions">
+        <label className="form-field">
+          <span>{t('ui.common.class')}</span>
+          <Select
+            value={recordClass || null}
+            onChange={setRecordClass}
+            options={classes.filter((item) => item && item.id).map((item) => ({ value: item.id, label: item.name }))}
+            style={{ minWidth: 200 }}
+          />
+        </label>
+        <label className="form-field">
+          <span>{t('ui.teacher.typing.session')}</span>
+          <Select
+            value={recordSessionId || null}
+            onChange={(value) => loadRecords(recordClass, value)}
+            options={recordSessions.map((item) => ({ value: item.id, label: `${item.title} · ${formatTime(item.createdAt)}` }))}
+            placeholder={t('ui.teacher.typing.noSession')}
+            style={{ minWidth: 280 }}
+          />
+        </label>
+      </div>
+      <p className="hint">{t('ui.teacher.typing.recordsHint')}</p>
       <div className="table-wrap">
         <table className="record-table typing-table">
           <thead><tr><th className="rank">#</th><th>{t('ui.common.student')}</th><th className="num">WPM</th><th className="num">{t('ui.common.correct')}</th><th className="num">{t('ui.common.error')}</th><th className="num">{t('ui.common.time')}</th></tr></thead>
           <tbody>
-            {results.map((result, index) => (
+            {records.map((result, index) => (
               <tr key={index}>
                 <td className="rank">{index + 1}</td>
                 <td className="student">{result.studentName}</td>
@@ -304,7 +366,7 @@ export default function TypingPage() {
                 <td className="num">{Math.round((result.elapsedMS || 0) / 1000)}s</td>
               </tr>
             ))}
-            {!results.length ? <tr><td colSpan={6} className="hint">{t('ui.teacher.typing.noResults')}</td></tr> : null}
+            {!records.length ? <tr><td colSpan={6} className="hint">{t('ui.teacher.typing.noResults')}</td></tr> : null}
           </tbody>
         </table>
       </div>
@@ -321,9 +383,12 @@ export default function TypingPage() {
       </header>
       <div className="page-scroll typing-scroll">
         <Tabs
+          activeKey={tab}
+          onChange={setTab}
           items={[
             { key: 'articles', label: t('ui.teacher.typing.articles'), children: articlesTab },
-            { key: 'session', label: t('ui.teacher.typing.session'), children: sessionTab }
+            { key: 'session', label: t('ui.teacher.typing.session'), children: sessionTab },
+            { key: 'records', label: t('ui.common.answers'), children: recordsTab }
           ]}
         />
         {!articles.length && !sessions.length ? <Empty /> : null}

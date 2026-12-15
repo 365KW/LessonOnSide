@@ -205,7 +205,7 @@ func visibleTo(sess session, ev Event) bool {
 		return true
 	}
 	switch ev.Type {
-	case "classroom.updated", "lesson.started", "lesson.ended",
+	case "classroom.updated",
 		"quick-response.started", "quick-response.ended",
 		"typing.started", "typing.updated", "typing.ended",
 		"guide.assigned", "quiz.assigned":

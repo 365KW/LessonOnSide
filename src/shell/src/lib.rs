@@ -117,12 +117,15 @@ fn find_binary() -> Option<PathBuf> {
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
             candidates.push(dir.join("losd"));
+            candidates.push(dir.join("losd.exe"));
             // src/target/debug/teacher -> src/server/bin/losd
             candidates.push(dir.join("../../server/bin/losd"));
+            candidates.push(dir.join("../../server/bin/losd.exe"));
         }
     }
     // src/shell -> src/server/bin/losd
     candidates.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../server/bin/losd"));
+    candidates.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../server/bin/losd.exe"));
 
     let found = candidates.into_iter().find(|path| path.is_file());
     if found.is_none() {

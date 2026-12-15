@@ -211,6 +211,8 @@ type guideResultItem struct {
 	BlockCount   int    `json:"blockCount"`
 	Completed    bool   `json:"completed"`
 	SubmittedAt  string `json:"submittedAt"`
+	ClassID      int64  `json:"classId"`
+	ClassName    string `json:"className"`
 }
 
 func (s *Server) handleGuideResults(w http.ResponseWriter, r *http.Request, sess session) {
@@ -225,8 +227,9 @@ func (s *Server) handleGuideResults(w http.ResponseWriter, r *http.Request, sess
 	rows, err := s.db.QueryContext(r.Context(),
 		`SELECT ga.id, ga.title, ga.assigned_at, st.id, st.name, st.seat_no,
 		        COALESCE(gp.block_index, 0), COALESCE(gp.completed, 0),
-		        COALESCE(gp.submitted_at, ''), ga.snapshot_json
+		        COALESCE(gp.submitted_at, ''), ga.snapshot_json, ga.class_id, c.name
 		   FROM guide_assignment ga
+		   JOIN class c ON c.id = ga.class_id
 		   JOIN student st ON st.id = ga.student_id OR (ga.student_id IS NULL AND st.class_id = ga.class_id)
 		   LEFT JOIN guide_progress gp ON gp.assignment_id = ga.id AND gp.student_id = st.id
 		  WHERE ga.guide_id = ?
@@ -245,7 +248,8 @@ func (s *Server) handleGuideResults(w http.ResponseWriter, r *http.Request, sess
 			snapshot  []byte
 		)
 		if err := rows.Scan(&item.AssignmentID, &item.Title, &item.AssignedAt, &item.StudentID,
-			&item.StudentName, &item.Seat, &item.BlockIndex, &completed, &item.SubmittedAt, &snapshot); err != nil {
+			&item.StudentName, &item.Seat, &item.BlockIndex, &completed, &item.SubmittedAt, &snapshot,
+			&item.ClassID, &item.ClassName); err != nil {
 			writeError(w, http.StatusInternalServerError, "internal_error", "Could not load results.")
 			return
 		}
@@ -731,9 +735,6 @@ func (s *Server) handleGuideAnswer(w http.ResponseWriter, r *http.Request, sess 
 func (s *Server) handleGuideSubmit(w http.ResponseWriter, r *http.Request, sess session) {
 	if sess.Role != "student" {
 		writeError(w, http.StatusForbidden, "forbidden", "Student account required.")
-		return
-	}
-	if !s.requireLessonActive(w, r) {
 		return
 	}
 	id, ok := pathID(r, "id")

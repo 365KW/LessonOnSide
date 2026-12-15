@@ -51,7 +51,6 @@ CREATE TABLE IF NOT EXISTS classroom_state (
   id            INTEGER PRIMARY KEY CHECK (id = 1),
   class_id      INTEGER NOT NULL REFERENCES class(id),
   lesson_topic  TEXT NOT NULL DEFAULT '',
-  lesson_active INTEGER NOT NULL DEFAULT 0,
   updated_at    TEXT NOT NULL
 );
 

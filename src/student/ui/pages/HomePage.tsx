@@ -15,11 +15,6 @@ const EVENT_LABELS: Record<string, string> = {
   points: 'ui.common.points'
 };
 
-const EVENT_TEXT: Record<string, string> = {
-  'Lesson started.': 'ui.session.started',
-  'Lesson ended.': 'ui.session.ended'
-};
-
 export default function HomePage() {
   const { t } = useI18n();
   const navigate = useNavigate();
@@ -91,16 +86,13 @@ export default function HomePage() {
         <section className="panel system-messages-panel">
           <div className="panel-head"><h2>{t('ui.student.home.systemMessages')}</h2><span>{events.length}</span></div>
           <div className="message-scroll" ref={scrollRef} onScroll={onScroll}>
-            {events.map((event) => {
-              const textKey = EVENT_TEXT[event.text];
-              return (
-                <div className={`message-box system-message ${event.kind || ''}`} key={event.id}>
-                  <strong className="message-kind">{t(EVENT_LABELS[event.kind] || 'ui.common.classroom')}</strong>
-                  <span className="message-text">{textKey ? t(textKey) : event.text}</span>
-                  {event.at ? <time>{formatTime(event.at)}</time> : null}
-                </div>
-              );
-            })}
+            {events.map((event) => (
+              <div className={`message-box system-message ${event.kind || ''}`} key={event.id}>
+                <strong className="message-kind">{t(EVENT_LABELS[event.kind] || 'ui.common.classroom')}</strong>
+                <span className="message-text">{event.text}</span>
+                {event.at ? <time>{formatTime(event.at)}</time> : null}
+              </div>
+            ))}
             {quickResponse.id ? <QuickResponseMessage quickResponse={quickResponse} /> : null}
             {!events.length && !quickResponse.id ? <p className="hint">{t('ui.common.noMessages')}</p> : null}
           </div>

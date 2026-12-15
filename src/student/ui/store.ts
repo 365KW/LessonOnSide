@@ -12,7 +12,6 @@ type StudentStore = {
   loggedIn: boolean;
   avatar: string;
   user: StudentUser;
-  lessonActive: boolean;
   lessonTopic: string;
   tasks: { guide: boolean; testing: boolean; typing: boolean; dm: boolean };
   events: EventItem[];
@@ -55,7 +54,6 @@ export const useStudentStore = create<StudentStore>()(
       loggedIn: false,
       avatar: '',
       user: DEFAULT_USER,
-      lessonActive: false,
       lessonTopic: '',
       tasks: { guide: false, testing: false, typing: false, dm: false },
       events: [],
@@ -83,7 +81,6 @@ export const useStudentStore = create<StudentStore>()(
         loggedIn: false,
         avatar: '',
         user: DEFAULT_USER,
-        lessonActive: false,
         lessonTopic: '',
         tasks: { guide: false, testing: false, typing: false, dm: false },
         events: [],

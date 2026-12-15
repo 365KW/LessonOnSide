@@ -6,16 +6,14 @@
   .teacher-avatar{width:30px;height:30px;border:1.5px solid var(--line);border-radius:50%;display:grid;place-items:center;font-size:12px;font-weight:700;flex:none}
   .teacher-name{font-weight:700;font-size:15px;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
-  .lesson-state.on .lesson-dot{background:var(--ink)}
   .session-controls{display:flex;align-items:center;gap:9px;min-width:0}
   .session-controls label{display:flex;align-items:center;gap:5px;font-size:11px;color:var(--muted);white-space:nowrap;min-width:0}
   .session-controls input{width:150px;min-width:0;max-width:15vw;padding:5px 7px;border:1.5px solid var(--line);border-radius:5px;background:#fff;outline:none;font-size:12px;color:var(--ink)}
   .status-dot{width:10px;height:10px;border:1.5px solid var(--line);border-radius:50%;background:#fff;flex:none}
   .session-connection{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);white-space:nowrap}
   .session-connection .status-dot{width:8px;height:8px;border:0;background:#c0392b}
-  .session-connection.lesson-on{color:var(--ink)}
-  .session-connection.lesson-on .status-dot{background:#2e9e4f}
-  .lesson-timer{font-variant-numeric:tabular-nums;font-weight:600}
+  .session-connection.online{color:var(--ink)}
+  .session-connection.online .status-dot{background:#2e9e4f}
 
   .shell{flex:1;display:flex;min-height:0}
   .rail{width:76px;flex:none;border-right:2px solid var(--line);display:flex;flex-direction:column;align-items:center;justify-content:space-between;gap:12px;padding:16px 0;overflow-y:auto;overflow-x:hidden}

@@ -131,8 +131,6 @@ func (s *Server) routes() {
 	s.mux.Handle("PUT /api/settings", s.authed(s.handleUpdateSettings))
 	s.mux.Handle("GET /api/classroom", s.authed(s.handleClassroom))
 	s.mux.Handle("PUT /api/classroom", s.authed(s.handleUpdateClassroom))
-	s.mux.Handle("POST /api/classroom/lesson/start", s.authed(s.handleStartLesson))
-	s.mux.Handle("POST /api/classroom/lesson/end", s.authed(s.handleEndLesson))
 
 	s.mux.Handle("GET /api/guides", s.authed(s.handleGuides))
 	s.mux.Handle("POST /api/guides", s.authed(s.handleCreateGuide))

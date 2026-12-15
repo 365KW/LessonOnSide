@@ -268,9 +268,6 @@ func (s *Server) handleTypingSessions(w http.ResponseWriter, r *http.Request, se
 		return
 	}
 	if r.Method == http.MethodPost {
-		if !s.requireLessonActive(w, r) {
-			return
-		}
 		var req typingStartRequest
 		if !decodeJSON(w, r, &req) {
 			return
@@ -298,16 +295,32 @@ func (s *Server) handleTypingSessions(w http.ResponseWriter, r *http.Request, se
 		}
 		charsPerLine := clampSetting(req.CharsPerLine, 10, 200, 80)
 		var article typingArticleInfo
-		err := s.db.QueryRowContext(r.Context(),
-			`SELECT id, title, body, language FROM typing_article WHERE id = ?`, req.ArticleID,
-		).Scan(&article.ID, &article.Title, &article.Body, &article.Language)
-		if errors.Is(err, sql.ErrNoRows) {
+		hasArticle := false
+		if req.ArticleID > 0 {
+			err := s.db.QueryRowContext(r.Context(),
+				`SELECT id, title, body, language FROM typing_article WHERE id = ?`, req.ArticleID,
+			).Scan(&article.ID, &article.Title, &article.Body, &article.Language)
+			if errors.Is(err, sql.ErrNoRows) {
+				if mode != "free" {
+					writeError(w, http.StatusNotFound, "article_not_found", "Article not found.")
+					return
+				}
+			} else if err != nil {
+				writeError(w, http.StatusInternalServerError, "internal_error", "Could not start typing.")
+				return
+			} else {
+				hasArticle = true
+			}
+		} else if mode != "free" {
 			writeError(w, http.StatusNotFound, "article_not_found", "Article not found.")
 			return
 		}
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, "internal_error", "Could not start typing.")
-			return
+		if !hasArticle {
+			article = typingArticleInfo{Title: "Free typing", Language: "en"}
+		}
+		var articleValue any
+		if hasArticle {
+			articleValue = article.ID
 		}
 		state, err := s.readClassroom(r.Context())
 		if err != nil {
@@ -326,7 +339,7 @@ func (s *Server) handleTypingSessions(w http.ResponseWriter, r *http.Request, se
 		result, err := tx.ExecContext(r.Context(),
 			`INSERT INTO typing_session(class_id, article_id, title, snapshot_json, mode, duration_minutes, allowed, started_at, created_by, created_at)
 			 VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
-			state.Class.ID, article.ID, article.Title, snapshot, mode, req.DurationMinutes, stamp, sess.TeacherID, stamp,
+			state.Class.ID, articleValue, article.Title, snapshot, mode, req.DurationMinutes, stamp, sess.TeacherID, stamp,
 		)
 		if err != nil {
 			slog.Error("start typing session", "error", err)
@@ -362,6 +375,25 @@ func (s *Server) handleTypingSessions(w http.ResponseWriter, r *http.Request, se
 		writeError(w, http.StatusInternalServerError, "internal_error", "Could not load typing history.")
 		return
 	}
+	classID := state.Class.ID
+	if raw := strings.TrimSpace(r.URL.Query().Get("classId")); raw != "" {
+		parsed, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || parsed <= 0 {
+			writeError(w, http.StatusBadRequest, "invalid_class", "Class id is invalid.")
+			return
+		}
+		var exists int64
+		err = s.db.QueryRowContext(r.Context(), `SELECT id FROM class WHERE id = ?`, parsed).Scan(&exists)
+		if errors.Is(err, sql.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "class_not_found", "Class not found.")
+			return
+		}
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "internal_error", "Could not load typing history.")
+			return
+		}
+		classID = parsed
+	}
 	rows, err := s.db.QueryContext(r.Context(),
 		`SELECT ts.id, ts.class_id, COALESCE(ts.article_id, 0), ts.title, ts.mode, ts.duration_minutes, ts.allowed,
 		        COALESCE(ts.started_at, ''), COALESCE(ts.ended_at, ''), ts.created_at,
@@ -370,7 +402,7 @@ func (s *Server) handleTypingSessions(w http.ResponseWriter, r *http.Request, se
 		        COALESCE(c.chars_per_line, 80)
 		   FROM typing_session ts
 		   LEFT JOIN typing_session_config c ON c.session_id = ts.id
-		  WHERE ts.class_id = ? ORDER BY ts.id DESC LIMIT 50`, state.Class.ID)
+		  WHERE ts.class_id = ? ORDER BY ts.id DESC LIMIT 50`, classID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", "Could not load typing history.")
 		return
@@ -575,9 +607,6 @@ func (s *Server) handleTypingResult(w http.ResponseWriter, r *http.Request, sess
 		writeError(w, http.StatusForbidden, "forbidden", "Student account required.")
 		return
 	}
-	if !s.requireLessonActive(w, r) {
-		return
-	}
 	var req typingResultRequest
 	if !decodeJSON(w, r, &req) {
 		return
@@ -618,34 +647,36 @@ func (s *Server) handleTypingResult(w http.ResponseWriter, r *http.Request, sess
 		return
 	}
 	var article typingArticleInfo
-	if mode == "fixed" || req.ArticleID == 0 {
-		_ = json.Unmarshal(snapshot, &article)
-	} else {
-		err := s.db.QueryRowContext(r.Context(),
-			`SELECT id, title, body, language, updated_at FROM typing_article WHERE id = ?`, req.ArticleID,
-		).Scan(&article.ID, &article.Title, &article.Body, &article.Language, &article.UpdatedAt)
-		if errors.Is(err, sql.ErrNoRows) {
-			writeError(w, http.StatusNotFound, "article_not_found", "Article not found.")
-			return
-		}
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, "internal_error", "Could not save the result.")
-			return
+	if mode != "free" {
+		if mode == "fixed" || req.ArticleID == 0 {
+			_ = json.Unmarshal(snapshot, &article)
+		} else {
+			err := s.db.QueryRowContext(r.Context(),
+				`SELECT id, title, body, language, updated_at FROM typing_article WHERE id = ?`, req.ArticleID,
+			).Scan(&article.ID, &article.Title, &article.Body, &article.Language, &article.UpdatedAt)
+			if errors.Is(err, sql.ErrNoRows) {
+				writeError(w, http.StatusNotFound, "article_not_found", "Article not found.")
+				return
+			}
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, "internal_error", "Could not save the result.")
+				return
+			}
 		}
 	}
 	normalized := strings.NewReplacer("\r\n", " ", "\n", " ").Replace(article.Body)
 	target := []rune(normalized)
 	typed := []rune(strings.NewReplacer("\r\n", " ", "\n", " ").Replace(req.Text))
-	if len(typed) > len(target) {
-		writeError(w, http.StatusBadRequest, "invalid_result", "Typing result is invalid.")
-		return
-	}
 	correct, wrong := 0, 0
-	for index, char := range typed {
-		if char == target[index] {
-			correct++
-		} else {
-			wrong++
+	if len(target) == 0 {
+		correct = len(typed)
+	} else {
+		for index, char := range typed {
+			if index < len(target) && char == target[index] {
+				correct++
+			} else {
+				wrong++
+			}
 		}
 	}
 	elapsed := duration * 60000
@@ -659,8 +690,21 @@ func (s *Server) handleTypingResult(w http.ResponseWriter, r *http.Request, sess
 		elapsed = maximum
 	}
 	minutes := float64(elapsed) / 60000
+	language := article.Language
+	if language != "zh" && language != "en" {
+		language = "en"
+	}
+	if mode == "free" {
+		language = "en"
+		for _, char := range typed {
+			if char >= 0x2E80 {
+				language = "zh"
+				break
+			}
+		}
+	}
 	units := float64(correct)
-	if article.Language != "zh" {
+	if language != "zh" {
 		units = units / 5
 	}
 	wpm := 0.0
@@ -668,15 +712,22 @@ func (s *Server) handleTypingResult(w http.ResponseWriter, r *http.Request, sess
 		wpm = math.Round(units/minutes*10) / 10
 	}
 	standardMin, standardMax := enMin, enMax
-	if article.Language == "zh" {
+	if language == "zh" {
 		standardMin, standardMax = zhMin, zhMax
 	}
 	passed := wpm >= float64(standardMin)
 	stamp := now()
-	result, err := s.db.ExecContext(r.Context(),
-		`INSERT INTO typing_result(session_id, student_id, wpm, correct, errors, elapsed_ms, submitted_at)
+	query := `INSERT INTO typing_result(session_id, student_id, wpm, correct, errors, elapsed_ms, submitted_at)
 		 VALUES (?, ?, ?, ?, ?, ?, ?)
-		 ON CONFLICT(session_id, student_id) DO NOTHING`,
+		 ON CONFLICT(session_id, student_id) DO NOTHING`
+	if mode == "free" {
+		query = `INSERT INTO typing_result(session_id, student_id, wpm, correct, errors, elapsed_ms, submitted_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?)
+		 ON CONFLICT(session_id, student_id) DO UPDATE SET
+		   wpm = excluded.wpm, correct = excluded.correct, errors = excluded.errors,
+		   elapsed_ms = excluded.elapsed_ms, submitted_at = excluded.submitted_at`
+	}
+	result, err := s.db.ExecContext(r.Context(), query,
 		req.SessionID, sess.StudentID, wpm, correct, wrong, elapsed, stamp,
 	)
 	if err != nil {
