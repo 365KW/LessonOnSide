@@ -321,10 +321,12 @@ export type TypingSessionConfig = {
 export type TypingResultRow = {
   studentId: number;
   studentName: string;
+  seat: number;
+  submitted: boolean;
   wpm: number;
   correct: number;
   errors: number;
-  elapsedMS: number;
+  elapsedMs: number;
   submittedAt: string;
 };
 
@@ -342,7 +344,7 @@ export type TypingCurrentResponse = {
   session?: TypingSessionInfo;
   article?: TypingArticle;
   articles?: TypingArticle[];
-  result?: Omit<TypingResultRow, 'studentId' | 'studentName'>;
+  result?: Omit<TypingResultRow, 'studentId' | 'studentName' | 'seat' | 'submitted'>;
 };
 
 export type QuickResponseAnswer = {

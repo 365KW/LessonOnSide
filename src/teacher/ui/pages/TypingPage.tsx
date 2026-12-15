@@ -8,7 +8,7 @@ import { API } from '../api';
 import { useLosRefresh } from '../events';
 import { useTeacherStore } from '../store';
 
-const TYPING_MODES: Record<string, string> = { fixed: 'ui.teacher.typing.fixedArticle', free: 'ui.teacher.typing.freeTyping', finger: 'ui.teacher.typing.fingerTraining' };
+const TYPING_MODES: Record<string, string> = { fixed: 'ui.teacher.typing.fixedArticle', free: 'ui.teacher.typing.freeTyping', finger: 'ui.teacher.typing.fingerTraining', article: 'ui.teacher.typing.freeArticle' };
 const RESULTS_REFRESH_MS = 5000;
 
 export default function TypingPage() {
@@ -74,7 +74,7 @@ export default function TypingPage() {
   async function saveConfig() {
     try {
       await API.saveTypingConfig({
-        articleId: articleId || 0, mode, durationMinutes: duration || 10,
+        articleId: mode === 'free' || mode === 'article' ? 0 : (articleId || 0), mode, durationMinutes: duration || 10,
         enMin, enMax, zhMin, zhMax, charsPerLine
       });
       message.success(t('ui.teacher.typing.configSaved'));
@@ -163,13 +163,13 @@ export default function TypingPage() {
   }
 
   async function start() {
-    if (mode !== 'free' && !articleId) {
+    if (mode !== 'free' && mode !== 'article' && !articleId) {
       message.warning(t('ui.teacher.typing.addFirst'));
       return;
     }
     try {
       const config = {
-        articleId: mode === 'free' ? 0 : (articleId || 0), mode, durationMinutes: duration || 10,
+        articleId: mode === 'free' || mode === 'article' ? 0 : (articleId || 0), mode, durationMinutes: duration || 10,
         enMin, enMax, zhMin, zhMax, charsPerLine
       };
       await API.saveTypingConfig(config);
@@ -210,8 +210,10 @@ export default function TypingPage() {
       return /[",\n]/.test(text) ? '"' + text.replace(/"/g, '""') + '"' : text;
     };
     const rows: (string | number)[][] = [
-      [t('ui.common.student'), 'WPM', t('ui.common.correct'), t('ui.common.error'), t('ui.common.time')],
-      ...records.map((result) => [result.studentName, result.wpm, result.correct, result.errors, Math.round((result.elapsedMS || 0) / 1000)])
+      [t('ui.common.student'), t('ui.common.status'), 'WPM', t('ui.common.correct'), t('ui.common.error'), t('ui.common.time')],
+      ...records.map((result) => result.submitted
+        ? [result.studentName, t('ui.common.submitted'), result.wpm, result.correct, result.errors, Math.round((result.elapsedMs || 0) / 1000)]
+        : [result.studentName, t('ui.teacher.typing.notSubmitted'), '', '', '', ''])
     ];
     const csv = rows.map((row) => row.map(cell).join(',')).join('\r\n');
     downloadBlob(new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' }), 'typing-records.csv');
@@ -264,7 +266,7 @@ export default function TypingPage() {
       <div className="card-head"><h2>{t('ui.teacher.typing.session')}</h2></div>
       <div className="typing-session-config">
         <div className="typing-config-grid">
-          {mode !== 'free' ? (
+          {mode !== 'free' && mode !== 'article' ? (
             <label className="form-field">
               <span>{t('ui.common.article')}</span>
               <Select
@@ -354,19 +356,20 @@ export default function TypingPage() {
       <p className="hint">{t('ui.teacher.typing.recordsHint')}</p>
       <div className="table-wrap">
         <table className="record-table typing-table">
-          <thead><tr><th className="rank">#</th><th>{t('ui.common.student')}</th><th className="num">WPM</th><th className="num">{t('ui.common.correct')}</th><th className="num">{t('ui.common.error')}</th><th className="num">{t('ui.common.time')}</th></tr></thead>
+          <thead><tr><th className="rank">#</th><th>{t('ui.common.student')}</th><th>{t('ui.common.status')}</th><th className="num">WPM</th><th className="num">{t('ui.common.correct')}</th><th className="num">{t('ui.common.error')}</th><th className="num">{t('ui.common.time')}</th></tr></thead>
           <tbody>
             {records.map((result, index) => (
-              <tr key={index}>
-                <td className="rank">{index + 1}</td>
+              <tr key={result.studentId || index}>
+                <td className="rank">{result.submitted ? index + 1 : '–'}</td>
                 <td className="student">{result.studentName}</td>
-                <td className="num">{result.wpm}</td>
-                <td className="num">{result.correct}</td>
-                <td className="num">{result.errors}</td>
-                <td className="num">{Math.round((result.elapsedMS || 0) / 1000)}s</td>
+                <td>{result.submitted ? t('ui.common.submitted') : t('ui.teacher.typing.notSubmitted')}</td>
+                <td className="num">{result.submitted ? result.wpm : '–'}</td>
+                <td className="num">{result.submitted ? result.correct : '–'}</td>
+                <td className="num">{result.submitted ? result.errors : '–'}</td>
+                <td className="num">{result.submitted ? `${Math.round((result.elapsedMs || 0) / 1000)}s` : '–'}</td>
               </tr>
             ))}
-            {!records.length ? <tr><td colSpan={6} className="hint">{t('ui.teacher.typing.noResults')}</td></tr> : null}
+            {!records.length ? <tr><td colSpan={7} className="hint">{t('ui.teacher.typing.noResults')}</td></tr> : null}
           </tbody>
         </table>
       </div>

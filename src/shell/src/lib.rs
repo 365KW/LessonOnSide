@@ -1,6 +1,7 @@
 use std::net::{TcpStream, ToSocketAddrs};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -9,18 +10,36 @@ use tauri::{AppHandle, Manager};
 pub mod device;
 
 /// Owns the optional daemon child process.
-pub struct Daemon(pub Mutex<Option<Child>>);
+pub struct Daemon {
+    pub child: Mutex<Option<Child>>,
+    stop: AtomicBool,
+}
 
 impl Daemon {
+    fn new(child: Option<Child>) -> Self {
+        Self {
+            child: Mutex::new(child),
+            stop: AtomicBool::new(false),
+        }
+    }
+
     /// Stops the daemon if this shell started it.
     pub fn shutdown(&self) {
-        if let Ok(mut slot) = self.0.lock() {
+        self.stop.store(true, Ordering::SeqCst);
+        if let Ok(mut slot) = self.child.lock() {
             if let Some(mut child) = slot.take() {
                 let _ = child.kill();
                 let _ = child.wait();
             }
         }
     }
+}
+
+fn daemon_addr() -> String {
+    std::env::var("LOSD_ADDR")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| "0.0.0.0:8787".to_string())
 }
 
 pub fn spawn(app: &AppHandle) -> Option<Child> {
@@ -34,10 +53,7 @@ pub fn spawn(app: &AppHandle) -> Option<Child> {
     let data_dir = app.path().app_data_dir().ok()?;
     std::fs::create_dir_all(&data_dir).ok()?;
 
-    let addr = std::env::var("LOSD_ADDR")
-        .ok()
-        .filter(|value| !value.trim().is_empty())
-        .unwrap_or_else(|| "0.0.0.0:8787".to_string());
+    let addr = daemon_addr();
     if daemon_listening(&addr) {
         println!("[shell] daemon already listening on {addr}; not starting another one");
         return None;
@@ -83,10 +99,7 @@ fn daemon_base() -> String {
             };
         }
     }
-    let addr = std::env::var("LOSD_ADDR")
-        .ok()
-        .filter(|value| !value.trim().is_empty())
-        .unwrap_or_else(|| "0.0.0.0:8787".to_string());
+    let addr = daemon_addr();
     format!("http://{}", connect_addr(addr.trim()))
 }
 
@@ -102,6 +115,57 @@ fn daemon_listening(addr: &str) -> bool {
         .and_then(|mut addrs| addrs.next())
         .and_then(|socket| TcpStream::connect_timeout(&socket, Duration::from_millis(250)).ok())
         .is_some()
+}
+
+/// Watches the daemon this shell started and brings it back when it exits.
+///
+/// The teacher window stays open while `losd` runs. If the daemon crashes, is
+/// killed from the task manager, or quits on its own, the client would be left
+/// without a server and could not sign in again until the whole app restarted.
+fn watch_daemon(app: AppHandle) {
+    loop {
+        std::thread::sleep(Duration::from_secs(2));
+        let Some(daemon) = app.try_state::<Daemon>() else {
+            return;
+        };
+        if daemon.stop.load(Ordering::SeqCst) {
+            return;
+        }
+        let needs_restart = {
+            let mut slot = match daemon.child.lock() {
+                Ok(slot) => slot,
+                Err(_) => return,
+            };
+            match slot.as_mut() {
+                Some(child) => !matches!(child.try_wait(), Ok(None)),
+                None => true,
+            }
+        };
+        if !needs_restart {
+            continue;
+        }
+        if let Ok(mut slot) = daemon.child.lock() {
+            *slot = None;
+        }
+        if daemon_listening(&daemon_addr()) {
+            // Another process (for example a manually started losd) already
+            // serves the port; do not start a second daemon on top of it.
+            continue;
+        }
+        println!("[shell] daemon exited; restarting it");
+        let mut restarted = spawn(&app);
+        if daemon.stop.load(Ordering::SeqCst) {
+            if let Some(mut child) = restarted.take() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+            return;
+        }
+        let slot = daemon.child.lock();
+        if let Ok(mut slot) = slot {
+            *slot = restarted;
+        }
+    }
 }
 
 fn find_binary() -> Option<PathBuf> {
@@ -150,7 +214,18 @@ pub fn run(context: tauri::Context<tauri::Wry>, spawn_sidecar: bool) -> tauri::R
             } else {
                 None
             };
-            app.manage(Daemon(std::sync::Mutex::new(child)));
+            // Keep a local daemon alive for the teacher client. A daemon that
+            // was started outside the app is left alone, but it is replaced if
+            // it disappears.
+            let supervised = spawn_sidecar
+                && std::env::var("LOSD_URL")
+                    .map(|value| value.trim().is_empty())
+                    .unwrap_or(true);
+            app.manage(Daemon::new(child));
+            if supervised {
+                let handle = app.handle().clone();
+                std::thread::spawn(move || watch_daemon(handle));
+            }
             Ok(())
         })
         .build(context)?;

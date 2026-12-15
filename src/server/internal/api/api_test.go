@@ -927,6 +927,21 @@ func TestTypingFlow(t *testing.T) {
 		t.Fatalf("resubmitted result overwrote the first one = %d: %v", code, body)
 	}
 
+	// A student who never submits must still appear in the records.
+	c.registerOK(teacher, "Silent Student", "demo1234", 8)
+	code, body = c.do("GET", fmt.Sprintf("/api/typing/sessions/%d/results", sessionID), teacher, nil)
+	results = body["results"].([]any)
+	if code != http.StatusOK || len(results) != 2 {
+		t.Fatalf("typing results with unstarted student = %d: %v", code, body)
+	}
+	unstarted := results[1].(map[string]any)
+	if unstarted["studentName"] != "Silent Student" || unstarted["submitted"] != false {
+		t.Fatalf("unstarted student row = %v", unstarted)
+	}
+	if results[0].(map[string]any)["submitted"] != true {
+		t.Fatalf("submitted student row = %v", results[0])
+	}
+
 	code, body = c.do("PUT", fmt.Sprintf("/api/typing/sessions/%d/allow", sessionID), teacher, map[string]any{"allowed": false})
 	if code != http.StatusOK {
 		t.Fatalf("lock typing = %d: %v", code, body)
@@ -996,6 +1011,63 @@ func TestFreeTypingFlow(t *testing.T) {
 
 	if code, body := c.do("POST", fmt.Sprintf("/api/typing/sessions/%d/stop", sessionID), teacher, nil); code != http.StatusOK {
 		t.Fatalf("stop free typing = %d: %v", code, body)
+	}
+}
+
+func TestFreeArticleTypingFlow(t *testing.T) {
+	c := newClient(t)
+	teacher := c.loginTeacher()
+
+	code, body := c.do("POST", "/api/typing/articles", teacher, map[string]any{
+		"title": "Pick Me", "body": "abcde", "language": "en",
+	})
+	if code != http.StatusOK {
+		t.Fatalf("create article = %d: %v", code, body)
+	}
+	articleID := int64(body["id"].(float64))
+
+	code, body = c.do("POST", "/api/typing/sessions", teacher, map[string]any{
+		"mode": "article", "durationMinutes": 5,
+	})
+	if code != http.StatusOK {
+		t.Fatalf("start free article typing = %d: %v", code, body)
+	}
+	sessionID := int64(body["id"].(float64))
+
+	studentToken, _ := c.registerOK(teacher, "Free Article Student", "demo1234", 7)
+	code, body = c.do("GET", "/api/typing", studentToken, nil)
+	if code != http.StatusOK || body["active"] != true {
+		t.Fatalf("current free article typing = %d: %v", code, body)
+	}
+	if body["session"].(map[string]any)["mode"] != "article" {
+		t.Fatalf("free article session = %v", body["session"])
+	}
+	if listLen(body["articles"]) != 1 {
+		t.Fatalf("free article library = %v", body["articles"])
+	}
+
+	// The chosen article is required: there is no fixed article to fall back on.
+	code, body = c.do("POST", "/api/typing/results", studentToken, map[string]any{
+		"sessionId": sessionID, "text": "abcde",
+	})
+	if code != http.StatusNotFound || errorCode(body) != "article_not_found" {
+		t.Fatalf("result without an article = %d / %s", code, errorCode(body))
+	}
+	code, body = c.do("POST", "/api/typing/results", studentToken, map[string]any{
+		"sessionId": sessionID, "articleId": articleID, "text": "abcde",
+	})
+	if wpm, _ := body["wpm"].(float64); code != http.StatusOK || wpm <= 0 {
+		t.Fatalf("save free article result = %d: %v", code, body)
+	}
+
+	code, body = c.do("GET", fmt.Sprintf("/api/typing/sessions/%d/results", sessionID), teacher, nil)
+	results := body["results"].([]any)
+	if code != http.StatusOK || len(results) != 1 || results[0].(map[string]any)["submitted"] != true {
+		t.Fatalf("free article results = %d: %v", code, body)
+	}
+
+	if code, body := c.do("POST", fmt.Sprintf("/api/typing/sessions/%d/stop", sessionID), teacher, nil); code != http.StatusOK {
+		t.Fatalf("stop free article typing = %d: %v", code, body)
 	}
 }
 

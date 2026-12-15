@@ -1757,7 +1757,7 @@ dependencies = [
 
 [[package]]
 name = "lessononside-shell"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "hex",
  "hostname",
@@ -1772,7 +1772,7 @@ dependencies = [
 
 [[package]]
 name = "lessononside-student"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "lessononside-shell",
  "tauri",
@@ -1781,7 +1781,7 @@ dependencies = [
 
 [[package]]
 name = "lessononside-teacher"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "lessononside-shell",
  "tauri",

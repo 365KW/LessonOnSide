@@ -65,6 +65,8 @@ type typingResultRequest struct {
 type typingResultInfo struct {
 	StudentID   int64   `json:"studentId"`
 	StudentName string  `json:"studentName"`
+	Seat        int     `json:"seat"`
+	Submitted   bool    `json:"submitted"`
 	WPM         float64 `json:"wpm"`
 	Correct     int     `json:"correct"`
 	Errors      int     `json:"errors"`
@@ -273,7 +275,7 @@ func (s *Server) handleTypingSessions(w http.ResponseWriter, r *http.Request, se
 			return
 		}
 		mode := strings.ToLower(strings.TrimSpace(req.Mode))
-		if mode != "free" && mode != "finger" {
+		if mode != "free" && mode != "finger" && mode != "article" {
 			mode = "fixed"
 		}
 		if req.DurationMinutes <= 0 {
@@ -301,7 +303,7 @@ func (s *Server) handleTypingSessions(w http.ResponseWriter, r *http.Request, se
 				`SELECT id, title, body, language FROM typing_article WHERE id = ?`, req.ArticleID,
 			).Scan(&article.ID, &article.Title, &article.Body, &article.Language)
 			if errors.Is(err, sql.ErrNoRows) {
-				if mode != "free" {
+				if mode != "free" && mode != "article" {
 					writeError(w, http.StatusNotFound, "article_not_found", "Article not found.")
 					return
 				}
@@ -311,12 +313,17 @@ func (s *Server) handleTypingSessions(w http.ResponseWriter, r *http.Request, se
 			} else {
 				hasArticle = true
 			}
-		} else if mode != "free" {
+		} else if mode != "free" && mode != "article" {
 			writeError(w, http.StatusNotFound, "article_not_found", "Article not found.")
 			return
 		}
 		if !hasArticle {
-			article = typingArticleInfo{Title: "Free typing", Language: "en"}
+			title := "Free typing"
+			if mode == "article" {
+				// Students pick any article from the library in this mode.
+				title = "Free article"
+			}
+			article = typingArticleInfo{Title: title, Language: "en"}
 		}
 		var articleValue any
 		if hasArticle {
@@ -493,21 +500,35 @@ func (s *Server) handleTypingResults(w http.ResponseWriter, r *http.Request, ses
 		return
 	}
 	var (
+		classID   int64
 		startedAt string
 		endedAt   string
 		minutes   int
 	)
-	if err := s.db.QueryRowContext(r.Context(),
-		`SELECT COALESCE(started_at, ''), duration_minutes, COALESCE(ended_at, '')
+	err := s.db.QueryRowContext(r.Context(),
+		`SELECT class_id, COALESCE(started_at, ''), duration_minutes, COALESCE(ended_at, '')
 		   FROM typing_session WHERE id = ?`, id,
-	).Scan(&startedAt, &minutes, &endedAt); err == nil {
-		s.settleTypingSession(r.Context(), id, startedAt, minutes, &endedAt)
+	).Scan(&classID, &startedAt, &minutes, &endedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "session_not_found", "Typing session not found.")
+		return
 	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "Could not load results.")
+		return
+	}
+	s.settleTypingSession(r.Context(), id, startedAt, minutes, &endedAt)
+	// Include the whole class roster, not just students who already submitted:
+	// a student who has not started typing still has to show up in the records.
 	rows, err := s.db.QueryContext(r.Context(),
-		`SELECT tr.student_id, st.name, tr.wpm, tr.correct, tr.errors, tr.elapsed_ms, tr.submitted_at
-		   FROM typing_result tr JOIN student st ON st.id = tr.student_id
-		  WHERE tr.session_id = ? ORDER BY tr.wpm DESC`,
-		id,
+		`SELECT st.id, st.name, st.seat_no, COALESCE(tr.wpm, 0), COALESCE(tr.correct, 0),
+		        COALESCE(tr.errors, 0), COALESCE(tr.elapsed_ms, 0), COALESCE(tr.submitted_at, ''),
+		        CASE WHEN tr.student_id IS NULL THEN 0 ELSE 1 END
+		   FROM student st
+		   LEFT JOIN typing_result tr ON tr.student_id = st.id AND tr.session_id = ?
+		  WHERE st.class_id = ?
+		  ORDER BY (tr.student_id IS NULL), tr.wpm DESC, st.seat_no`,
+		id, classID,
 	)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", "Could not load results.")
@@ -516,12 +537,16 @@ func (s *Server) handleTypingResults(w http.ResponseWriter, r *http.Request, ses
 	defer rows.Close()
 	list := make([]typingResultInfo, 0, 60)
 	for rows.Next() {
-		var item typingResultInfo
-		if err := rows.Scan(&item.StudentID, &item.StudentName, &item.WPM, &item.Correct,
-			&item.Errors, &item.ElapsedMS, &item.SubmittedAt); err != nil {
+		var (
+			item      typingResultInfo
+			submitted int
+		)
+		if err := rows.Scan(&item.StudentID, &item.StudentName, &item.Seat, &item.WPM, &item.Correct,
+			&item.Errors, &item.ElapsedMS, &item.SubmittedAt, &submitted); err != nil {
 			writeError(w, http.StatusInternalServerError, "internal_error", "Could not load results.")
 			return
 		}
+		item.Submitted = submitted == 1
 		list = append(list, item)
 	}
 	if err := rows.Err(); err != nil {
@@ -648,6 +673,10 @@ func (s *Server) handleTypingResult(w http.ResponseWriter, r *http.Request, sess
 	}
 	var article typingArticleInfo
 	if mode != "free" {
+		if mode == "article" && req.ArticleID == 0 {
+			writeError(w, http.StatusNotFound, "article_not_found", "Article not found.")
+			return
+		}
 		if mode == "fixed" || req.ArticleID == 0 {
 			_ = json.Unmarshal(snapshot, &article)
 		} else {

@@ -309,6 +309,8 @@ export default function TypingPage() {
     pause();
     setDone(true);
     setStatus(t('ui.common.completed'));
+    // Keep the final time on screen so the student can see how long the run
+    // took. The next attempt starts from 0 because reset() clears both refs.
     setElapsed(accumulatedRef.current);
     if (await sendResult(nextValue)) {
       markTask('typing');
@@ -316,8 +318,10 @@ export default function TypingPage() {
     }
   }
 
-  function ensureStarted() {
-    if (paused || startedRef.current) return;
+  // The clock only runs after real input. Empty changes (deleting back to an
+  // empty line, focus changes, ...) must not start the timer.
+  function ensureStarted(next: string) {
+    if (paused || startedRef.current || !next) return;
     startedRef.current = true;
     startRef.current = Date.now();
     setStarted(true);
@@ -325,12 +329,13 @@ export default function TypingPage() {
 
   function onLineChange(index: number, next: string) {
     if (done || timeUp || teacherLocked || paused || index !== currentLine) return;
-    ensureStarted();
+    ensureStarted(next);
     const values = lineValues.slice();
     while (values.length < lines.length) values.push('');
     values[index] = next;
     setLineValues(values);
-    if (next === (lines[index] || '') && index + 1 < lines.length) {
+    const line = lines[index] || '';
+    if ((next === line || (line.length > 0 && next.length >= line.length)) && index + 1 < lines.length) {
       setCurrentLine(index + 1);
     }
     const full = joinLines(values, lines, breaks);
@@ -339,7 +344,7 @@ export default function TypingPage() {
 
   function onFreeChange(next: string) {
     if (done || timeUp || teacherLocked || paused) return;
-    ensureStarted();
+    ensureStarted(next);
     setFreeText(next);
   }
 
@@ -437,6 +442,9 @@ export default function TypingPage() {
       </div>
 
       {status ? <div className="typing-status">{status}</div> : null}
+      {!started && !done && !paused && !teacherLocked && !timeUp
+        ? <div className="typing-status">{t('ui.student.typing.startHint')}</div>
+        : null}
       {submitFailed ? (
         <div className="typing-status">
           <Button type="primary" onClick={async () => {

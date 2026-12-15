@@ -4,6 +4,13 @@ import { defineConfig } from 'vite';
 export default defineConfig({
   root: 'student/ui',
   plugins: [react()],
+  // Pre-bundle the lazy-loaded typing deps. Without this Vite discovers
+  // pinyin-pro on the first visit to /#/typing, re-optimizes while the page
+  // is loading and answers the pending module requests with 504, which shows
+  // up as a blank typing page in development.
+  optimizeDeps: {
+    include: ['pinyin-pro']
+  },
   build: {
     outDir: '../dist',
     emptyOutDir: true,
