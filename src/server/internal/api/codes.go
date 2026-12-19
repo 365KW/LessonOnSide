@@ -101,7 +101,7 @@ func (s *Server) handleRevokeCode(w http.ResponseWriter, r *http.Request, sess s
 			return
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "id": id})
+	writeJSON(w, http.StatusOK, okIDResponse{OK: true, ID: id})
 }
 
 type registerRequest struct {
@@ -292,15 +292,15 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.publish(r.Context(), "student.online", map[string]any{
-		"class":       className,
-		"classId":     classID,
-		"studentId":   studentID,
-		"studentName": name,
-		"seat":        machine.Seat,
-		"machine":     machine.Label,
-		"loginTime":   loginTime,
-		"occupiedBy":  name,
+	s.publish(r.Context(), "student.online", studentOnlineEvent{
+		Class:       className,
+		ClassID:     classID,
+		StudentID:   studentID,
+		StudentName: name,
+		Seat:        machine.Seat,
+		Machine:     machine.Label,
+		LoginTime:   loginTime,
+		OccupiedBy:  name,
 	})
 
 	snapshot, err := s.snapshotFor(r.Context(), session{
@@ -310,7 +310,7 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		slog.Error("registered student snapshot", "error", err)
 	}
 	s.login.reset("register:" + clientIP(r))
-	writeJSON(w, http.StatusOK, loginResponse{
+	writeJSON(w, http.StatusOK, studentLoginResponse{
 		Token: token,
 		Role:  "student",
 		User: studentUser{

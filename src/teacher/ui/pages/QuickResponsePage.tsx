@@ -1,10 +1,21 @@
-import { App as AntApp, Button, Checkbox, Empty, Input, InputNumber, Tag } from 'antd';
+import { App as AntApp, Button, Checkbox, Empty, Input, InputNumber, Modal, Tag } from 'antd';
 import { useCallback, useEffect, useState } from 'react';
 import { apiMessage } from '../../../shared/errors';
+import { formatTime } from '../../../shared/format';
+import { CloseIcon } from '../../../shared/icons';
 import { useI18n } from '../../../shared/i18n';
+import type { QuickResponseInfo } from '../../../shared/types';
 import { API } from '../api';
 import { useLosRefresh } from '../events';
 import { useTeacherStore } from '../store';
+
+function responseTotal(item: QuickResponseInfo) {
+  return (item.counts || []).reduce((sum, value) => sum + value, 0);
+}
+
+function responseCorrect(item: QuickResponseInfo) {
+  return (item.answers || []).filter((answer) => answer.correct === 1).length;
+}
 
 export default function QuickResponsePage() {
   const { t } = useI18n();
@@ -14,6 +25,9 @@ export default function QuickResponsePage() {
   const quickResponse = useTeacherStore((s) => s.quickResponse);
   const [note, setNote] = useState('');
   const [now, setNow] = useState(() => Date.now());
+  const [history, setHistory] = useState<QuickResponseInfo[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(true);
+  const [historyItem, setHistoryItem] = useState<QuickResponseInfo | null>(null);
 
   async function load() {
     if (!API.token) return;
@@ -25,10 +39,27 @@ export default function QuickResponsePage() {
     }
   }
 
-  useEffect(() => { load(); }, []);
+  async function loadHistory() {
+    if (!API.token) {
+      setHistoryLoading(false);
+      return;
+    }
+    try {
+      const data = await API.quickResponseHistory();
+      setHistory(Array.isArray(data.items) ? data.items : []);
+    } catch (err) {
+      setNote(apiMessage(err, t, API.base()));
+    } finally {
+      setHistoryLoading(false);
+    }
+  }
+
+  useEffect(() => { load(); loadHistory(); }, []);
 
   useLosRefresh(useCallback((type) => {
-    if (type.startsWith('quick-response')) load();
+    if (!type.startsWith('quick-response')) return;
+    load();
+    if (type === 'quick-response.started' || type === 'quick-response.ended') loadHistory();
   }, []));
 
   useEffect(() => {
@@ -36,15 +67,15 @@ export default function QuickResponsePage() {
       const current = useTeacherStore.getState().quickResponse;
       if (!current || current.status !== 'live') return;
       setNow(Date.now());
-      if (Date.now() >= Date.parse(current.endsAt)) load();
+      if (Date.now() >= Date.parse(current.endsAt)) {
+        load();
+        loadHistory();
+      }
     }, 500);
     return () => window.clearInterval(timer);
   }, []);
 
   const live = Boolean(quickResponse && quickResponse.status === 'live');
-  const counts = (quickResponse && quickResponse.counts) || [];
-  const total = counts.reduce((sum: number, value: number) => sum + value, 0);
-  const answers = (quickResponse && quickResponse.answers) || [];
   const remaining = live && quickResponse ? Math.max(0, Math.ceil((Date.parse(quickResponse.endsAt) - now) / 1000)) : 0;
 
   function setOption(index: number, value: string) {
@@ -71,6 +102,37 @@ export default function QuickResponsePage() {
     setQuickDraft({ options: draft.options.concat('') });
   }
 
+  function resultBars(item: QuickResponseInfo) {
+    const itemCounts = item.counts || [];
+    const itemTotal = responseTotal(item);
+    return (
+      <div className="poll-bars">
+        {item.options.map((option: string, index: number) => {
+          const votes = itemCounts[index] || 0;
+          const percent = itemTotal ? Math.round((votes / itemTotal) * 100) : 0;
+          const correct = item.status === 'ended' && index === item.correctIndex;
+          return (
+            <div className="poll-bar" key={index}>
+              <div className="poll-bar-top"><span>{option}{correct ? ' ✓' : ''}</span><span>{votes} · {percent}%</span></div>
+              <div className="poll-bar-track"><div className="poll-bar-fill" style={{ width: `${percent}%` }} /></div>
+            </div>
+          );
+        })}
+      </div>
+    );
+  }
+
+  function resultAnswers(item: QuickResponseInfo) {
+    const itemAnswers = item.answers || [];
+    if (!itemAnswers.length) return <p className="hint">{t('ui.teacher.quick.noAnswers')}</p>;
+    return itemAnswers.map((answer, index) => (
+      <div className="queue-row" key={`${answer.studentId}-${index}`}>
+        <span>{answer.studentName}</span>
+        <span className="muted">{item.options[answer.optionIndex] || ''} · {answer.correct === 1 ? t('ui.common.correct') : t('ui.common.wrong')}</span>
+      </div>
+    ));
+  }
+
   const invalid = !draft.question.trim() || draft.options.some((option) => !option.trim());
 
   async function start() {
@@ -83,6 +145,7 @@ export default function QuickResponsePage() {
       useTeacherStore.setState({ quickResponse: data.response });
       setNote('');
       message.success(t('ui.teacher.quick.started'));
+      await loadHistory();
     } catch (err) {
       setNote(apiMessage(err, t, API.base()));
     }
@@ -93,6 +156,7 @@ export default function QuickResponsePage() {
     try {
       const data = await API.endQuickResponse(quickResponse.id);
       useTeacherStore.setState({ quickResponse: data.response });
+      await loadHistory();
     } catch (err) {
       setNote(apiMessage(err, t, API.base()));
     }
@@ -140,7 +204,7 @@ export default function QuickResponsePage() {
                         onClick={() => removeOption(index)}
                         aria-label={t('ui.teacher.quick.removeOption')}
                       >
-                        ×
+                        <CloseIcon width={13} height={13} />
                       </Button>
                     ) : <span />}
                   </div>
@@ -159,31 +223,62 @@ export default function QuickResponsePage() {
             <div className="settings-note">{note}</div>
           </section>
           <section className="card">
-            <div className="card-head"><h2>{t('ui.teacher.quick.results')}</h2><span className="muted">{quickResponse ? t('ui.teacher.quick.answerCount', total) : ''}</span></div>
-            <div className="poll-bars">
-              {quickResponse ? quickResponse.options.map((option: string, index: number) => {
-                const votes = counts[index] || 0;
-                const percent = total ? Math.round((votes / total) * 100) : 0;
-                const correct = quickResponse.status === 'ended' && index === quickResponse.correctIndex;
-                return (
-                  <div className="poll-bar" key={index}>
-                    <div className="poll-bar-top"><span>{option}{correct ? ' ✓' : ''}</span><span>{votes} · {percent}%</span></div>
-                    <div className="poll-bar-track"><div className="poll-bar-fill" style={{ width: `${percent}%` }} /></div>
-                  </div>
-                );
-              }) : <Empty description={t('ui.teacher.quick.noResponse')} />}
+            <div className="card-head">
+              <h2>{t('ui.teacher.quick.results')}</h2>
+              <span className="muted">{quickResponse ? t('ui.teacher.quick.answerCount', responseTotal(quickResponse)) : ''}</span>
             </div>
-            <div>
-              {quickResponse && quickResponse.status === 'ended' ? answers.map((answer, index) => (
-                <div className="queue-row" key={index}>
-                  <span>{answer.studentName}</span>
-                  <span className="muted">{quickResponse.options[answer.optionIndex] || ''} · {answer.correct === 1 ? t('ui.common.correct') : t('ui.common.wrong')}</span>
-                </div>
-              )) : null}
-            </div>
+            {quickResponse ? (
+              <>
+                {resultBars(quickResponse)}
+                {quickResponse.status === 'ended' ? <div className="quick-answers">{resultAnswers(quickResponse)}</div> : null}
+              </>
+            ) : <Empty description={t('ui.teacher.quick.noResponse')} />}
           </section>
         </div>
+        <section className="card quick-history-card">
+          <div className="card-head">
+            <h2>{t('ui.teacher.quick.history')}</h2>
+            <span className="muted">{history.length}</span>
+          </div>
+          {historyLoading ? (
+            <p className="hint">{t('ui.common.loading')}</p>
+          ) : history.length ? (
+            <div className="quick-history-list">
+              {history.map((item) => (
+                <div className="quick-history-row" key={item.id}>
+                  <div className="quick-history-main">
+                    <strong>{item.question}</strong>
+                    <span>
+                      {formatTime(item.endedAt || item.startedAt)} · {t('ui.teacher.quick.answerCount', responseTotal(item))} · {t('ui.teacher.quick.correctCount', responseCorrect(item))}
+                    </span>
+                  </div>
+                  <Button size="small" onClick={() => setHistoryItem(item)}>{t('ui.common.review')}</Button>
+                </div>
+              ))}
+            </div>
+          ) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('ui.teacher.quick.historyEmpty')} />}
+        </section>
       </div>
+      <Modal
+        open={Boolean(historyItem)}
+        title={t('ui.teacher.quick.historyDetail')}
+        footer={null}
+        onCancel={() => setHistoryItem(null)}
+        width={620}
+      >
+        {historyItem ? (
+          <div className="quick-history-detail">
+            <p className="quick-history-question">{historyItem.question}</p>
+            <div className="quick-history-meta">
+              <span>{formatTime(historyItem.endedAt || historyItem.startedAt)}</span>
+              <span>{t('ui.teacher.quick.answerCount', responseTotal(historyItem))}</span>
+              <span>{t('ui.teacher.quick.correctCount', responseCorrect(historyItem))}</span>
+            </div>
+            {resultBars(historyItem)}
+            <div className="quick-answers">{resultAnswers(historyItem)}</div>
+          </div>
+        ) : null}
+      </Modal>
     </section>
   );
 }

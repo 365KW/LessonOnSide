@@ -374,6 +374,8 @@ export type QuickResponseInfo = {
 
 export type QuickResponsePayload = { response: QuickResponseInfo | null };
 
+export type QuickResponseHistoryResponse = { items: QuickResponseInfo[] };
+
 export type HomeworkInfo = {
   id: number;
   classId: number;

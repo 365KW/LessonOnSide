@@ -136,7 +136,7 @@ export default function ClassroomPage() {
         </div>
       </header>
 
-      <div className="class-session session-controls">
+      <div className="class-session session-controls classroom-toolbar">
         <label>
           <span>{t('ui.common.class')}</span>
           <Select
@@ -146,12 +146,14 @@ export default function ClassroomPage() {
             options={classes.filter((item) => item && item.id).map((item) => ({ value: item.id, label: item.name }))}
           />
         </label>
+        <Input.Search allowClear value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t('ui.teacher.classroom.search')} style={{ width: 250 }} />
+        <div className="classroom-summary">
+          <span className="classroom-online"><i className="seat-swatch online" aria-hidden="true" />{t('ui.teacher.classroom.machinesSummary', online)}</span>
+          <span className="muted">{t('ui.teacher.classroom.seatCount', total)}</span>
+        </div>
       </div>
 
-      <div className="page-scroll">
-        <div className="seat-toolbar">
-          <Input.Search allowClear value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t('ui.teacher.classroom.search')} style={{ maxWidth: 320 }} />
-        </div>
+      <div className="page-scroll classroom-scroll">
         {seats.length ? (
           <div className="seat-grid seat-grid-aisles" data-columns={columns} data-rows={rowCount} style={{ '--seat-tracks': seatTracks } as CSSProperties}>
             {seats.map(({ seat, presence: item, machine, hostname, row, col }) => (
@@ -163,7 +165,7 @@ export default function ClassroomPage() {
                 aria-label={`${t('ui.common.seat')} ${pad(seat)} · ${item ? t('ui.common.signedIn') : t('ui.common.emptyMachine')} · ${machine}`}
               >
                 <span className="seat-no">PC-{pad(seat)}</span>
-                <span className="seat-name">{item?.studentName || hostname || t('ui.common.emptyMachine')}</span>
+                <span className="seat-name">{item?.studentName || t('ui.common.emptyMachine')}</span>
                 <span className="seat-points">{hostname}</span>
               </div>
             ))}
@@ -171,7 +173,10 @@ export default function ClassroomPage() {
         ) : (
           <Empty description={t('ui.teacher.classroom.noSeatsMatch')} />
         )}
-        <div className="seat-note">{t('ui.teacher.classroom.machinesSummary', online)}</div>
+        <div className="seat-note">
+          <span className="seat-legend"><i className="seat-swatch online" aria-hidden="true" />{t('ui.common.signedIn')}</span>
+          <span className="seat-legend"><i className="seat-swatch empty" aria-hidden="true" />{t('ui.common.emptyMachine')}</span>
+        </div>
       </div>
 
       <Modal

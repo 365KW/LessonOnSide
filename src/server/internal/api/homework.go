@@ -50,6 +50,53 @@ type homeworkSubmissionInfo struct {
 	SubmittedAt string `json:"submittedAt"`
 }
 
+type homeworkListResponse struct {
+	Homework         []homeworkInfo `json:"homework"`
+	DefaultMaxSizeMb int            `json:"defaultMaxSizeMb"`
+}
+
+type studentHomeworkItem struct {
+	ID         int64                   `json:"id"`
+	ClassID    int64                   `json:"classId"`
+	Title      string                  `json:"title"`
+	Status     string                  `json:"status"`
+	CreatedAt  string                  `json:"createdAt"`
+	UpdatedAt  string                  `json:"updatedAt"`
+	Submitted  bool                    `json:"submitted"`
+	Submission *homeworkSubmissionInfo `json:"submission"`
+}
+
+type studentHomeworkListResponse struct {
+	Homework         []studentHomeworkItem `json:"homework"`
+	DefaultMaxSizeMb int                   `json:"defaultMaxSizeMb"`
+}
+
+type homeworkSubmissionEntry struct {
+	StudentID    int64   `json:"studentId"`
+	StudentName  string  `json:"studentName"`
+	Seat         int     `json:"seat"`
+	Submitted    bool    `json:"submitted"`
+	SubmissionID *int64  `json:"submissionId,omitempty"`
+	Filename     *string `json:"filename,omitempty"`
+	Size         *int64  `json:"size,omitempty"`
+	Mime         *string `json:"mime,omitempty"`
+	SubmittedAt  *string `json:"submittedAt,omitempty"`
+}
+
+type homeworkSubmissionsResponse struct {
+	Homework    homeworkInfo              `json:"homework"`
+	Submissions []homeworkSubmissionEntry `json:"submissions"`
+}
+
+type homeworkUpdatedEvent struct {
+	HomeworkID int64  `json:"homeworkId"`
+	ClassID    int64  `json:"classId"`
+	Action     string `json:"action"`
+	Status     string `json:"status,omitempty"`
+	StudentID  int64  `json:"studentId,omitempty"`
+	Title      string `json:"title,omitempty"`
+}
+
 func (s *Server) homeworkMaxMB(ctx context.Context) int {
 	value := s.readSetting(ctx, homeworkMaxSizeSetting, defaultHomeworkMaxMB)
 	if value < 1 || value > maxHomeworkMaxMB {
@@ -143,9 +190,9 @@ func (s *Server) handleHomeworkList(w http.ResponseWriter, r *http.Request, sess
 		return
 	}
 
-	writeJSON(w, http.StatusOK, map[string]any{
-		"homework":         list,
-		"defaultMaxSizeMb": s.homeworkMaxMB(r.Context()),
+	writeJSON(w, http.StatusOK, homeworkListResponse{
+		Homework:         list,
+		DefaultMaxSizeMb: s.homeworkMaxMB(r.Context()),
 	})
 }
 
@@ -170,7 +217,7 @@ func (s *Server) listStudentHomework(w http.ResponseWriter, r *http.Request, ses
 	}
 	defer rows.Close()
 
-	list := make([]map[string]any, 0, 16)
+	list := make([]studentHomeworkItem, 0, 16)
 	for rows.Next() {
 		var (
 			item      homeworkInfo
@@ -193,11 +240,11 @@ func (s *Server) listStudentHomework(w http.ResponseWriter, r *http.Request, ses
 				Size: size.Int64, Mime: mimeType.String, SubmittedAt: submitted.String,
 			}
 		}
-		list = append(list, map[string]any{
-			"id": item.ID, "classId": item.ClassID, "title": item.Title,
-			"status":    item.Status,
-			"createdAt": item.CreatedAt, "updatedAt": item.UpdatedAt,
-			"submitted": subID.Valid, "submission": submission,
+		list = append(list, studentHomeworkItem{
+			ID: item.ID, ClassID: item.ClassID, Title: item.Title,
+			Status:    item.Status,
+			CreatedAt: item.CreatedAt, UpdatedAt: item.UpdatedAt,
+			Submitted: subID.Valid, Submission: submission,
 		})
 	}
 	if err := rows.Err(); err != nil {
@@ -206,9 +253,9 @@ func (s *Server) listStudentHomework(w http.ResponseWriter, r *http.Request, ses
 		return
 	}
 
-	writeJSON(w, http.StatusOK, map[string]any{
-		"homework":         list,
-		"defaultMaxSizeMb": s.homeworkMaxMB(r.Context()),
+	writeJSON(w, http.StatusOK, studentHomeworkListResponse{
+		Homework:         list,
+		DefaultMaxSizeMb: s.homeworkMaxMB(r.Context()),
 	})
 }
 
@@ -244,8 +291,8 @@ func (s *Server) handleCreateHomework(w http.ResponseWriter, r *http.Request, se
 		return
 	}
 	id, _ := result.LastInsertId()
-	s.publish(r.Context(), "homework.updated", map[string]any{
-		"homeworkId": id, "classId": state.Class.ID, "action": "created",
+	s.publish(r.Context(), "homework.updated", homeworkUpdatedEvent{
+		HomeworkID: id, ClassID: state.Class.ID, Action: "created",
 	})
 	item, err := s.loadHomework(r.Context(), id)
 	if err != nil {
@@ -304,8 +351,8 @@ func (s *Server) handleUpdateHomework(w http.ResponseWriter, r *http.Request, se
 		writeError(w, http.StatusInternalServerError, "internal_error", "Could not update the homework.")
 		return
 	}
-	s.publish(r.Context(), "homework.updated", map[string]any{
-		"homeworkId": id, "classId": item.ClassID, "action": "updated", "status": item.Status,
+	s.publish(r.Context(), "homework.updated", homeworkUpdatedEvent{
+		HomeworkID: id, ClassID: item.ClassID, Action: "updated", Status: item.Status,
 	})
 	item, _ = s.loadHomework(r.Context(), id)
 	writeJSON(w, http.StatusOK, item)
@@ -376,10 +423,10 @@ func (s *Server) handleDeleteHomework(w http.ResponseWriter, r *http.Request, se
 			_ = os.Remove(path)
 		}
 	}
-	s.publish(r.Context(), "homework.updated", map[string]any{
-		"homeworkId": id, "classId": item.ClassID, "action": "deleted",
+	s.publish(r.Context(), "homework.updated", homeworkUpdatedEvent{
+		HomeworkID: id, ClassID: item.ClassID, Action: "deleted",
 	})
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "id": id})
+	writeJSON(w, http.StatusOK, okIDResponse{OK: true, ID: id})
 }
 
 func (s *Server) handleHomeworkSubmissions(w http.ResponseWriter, r *http.Request, sess session) {
@@ -417,7 +464,7 @@ func (s *Server) handleHomeworkSubmissions(w http.ResponseWriter, r *http.Reques
 	}
 	defer rows.Close()
 
-	list := make([]map[string]any, 0, 60)
+	list := make([]homeworkSubmissionEntry, 0, 60)
 	for rows.Next() {
 		var (
 			studentID int64
@@ -434,16 +481,17 @@ func (s *Server) handleHomeworkSubmissions(w http.ResponseWriter, r *http.Reques
 			writeError(w, http.StatusInternalServerError, "internal_error", "Could not load the submissions.")
 			return
 		}
-		entry := map[string]any{
-			"studentId": studentID, "studentName": name, "seat": seat,
-			"submitted": subID.Valid,
+		entry := homeworkSubmissionEntry{
+			StudentID: studentID, StudentName: name, Seat: seat,
+			Submitted: subID.Valid,
 		}
 		if subID.Valid {
-			entry["submissionId"] = subID.Int64
-			entry["filename"] = filename
-			entry["size"] = size
-			entry["mime"] = mimeType
-			entry["submittedAt"] = submitted
+			submissionID := subID.Int64
+			entry.SubmissionID = &submissionID
+			entry.Filename = &filename
+			entry.Size = &size
+			entry.Mime = &mimeType
+			entry.SubmittedAt = &submitted
 		}
 		list = append(list, entry)
 	}
@@ -452,7 +500,7 @@ func (s *Server) handleHomeworkSubmissions(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusInternalServerError, "internal_error", "Could not load the submissions.")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"homework": item, "submissions": list})
+	writeJSON(w, http.StatusOK, homeworkSubmissionsResponse{Homework: item, Submissions: list})
 }
 
 func (s *Server) handleHomeworkSubmit(w http.ResponseWriter, r *http.Request, sess session) {
@@ -536,9 +584,9 @@ func (s *Server) handleHomeworkSubmit(w http.ResponseWriter, r *http.Request, se
 		}
 	}
 
-	s.publish(r.Context(), "homework.updated", map[string]any{
-		"homeworkId": id, "classId": item.ClassID, "studentId": sess.StudentID,
-		"title": item.Title, "action": "submitted",
+	s.publish(r.Context(), "homework.updated", homeworkUpdatedEvent{
+		HomeworkID: id, ClassID: item.ClassID, StudentID: sess.StudentID,
+		Title: item.Title, Action: "submitted",
 	})
 
 	writeJSON(w, http.StatusOK, homeworkSubmissionInfo{

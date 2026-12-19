@@ -1,45 +1,50 @@
 import type { ThemeConfig } from 'antd';
 
 export const palette = {
-  ink: '#111111',
-  muted: '#666666',
-  line: '#111111',
-  soft: '#F7F7F7',
-  bg: '#FFFFFF',
-  success: '#2E9E4F',
+  ink: '#1F2937',
+  muted: '#64748B',
+  line: '#D7DEE6',
+  soft: '#F1F4F7',
+  bg: '#EDF1F5',
+  forest: '#1F5F99',
+  mint: '#4C8FD1',
+  coral: '#C8553D',
+  success: '#177A4C',
   danger: '#C0392B',
-  warning: '#F6B73C'
+  warning: '#B7791F',
+  sky: '#2F7DBF'
 };
 
 export const appTheme: ThemeConfig = {
   token: {
-    colorPrimary: palette.ink,
-    colorInfo: palette.ink,
-    colorLink: palette.ink,
+    colorPrimary: palette.forest,
+    colorInfo: palette.sky,
+    colorLink: palette.forest,
     colorSuccess: palette.success,
     colorWarning: palette.warning,
     colorError: palette.danger,
     colorText: palette.ink,
     colorTextSecondary: palette.muted,
     colorBgBase: palette.bg,
-    colorBgContainer: palette.bg,
+    colorBgContainer: '#FFFFFF',
     colorBgLayout: palette.bg,
     colorBorder: palette.line,
-    colorBorderSecondary: '#DDDDDD',
-    borderRadius: 6,
-    fontFamily: '"Inter", system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif',
-    fontSize: 14,
+    colorBorderSecondary: '#E5EAF0',
+    borderRadius: 4,
+    borderRadiusLG: 6,
+    fontFamily: 'system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif',
+    fontSize: 13,
     controlHeight: 32
   },
   components: {
-    Button: { borderRadius: 6, primaryShadow: 'none', defaultShadow: 'none', dangerShadow: 'none' },
-    Input: { borderRadius: 6 },
-    InputNumber: { borderRadius: 6 },
-    Select: { borderRadius: 6 },
-    Modal: { borderRadiusLG: 10 },
-    Card: { borderRadiusLG: 10 },
-    Tabs: { itemSelectedColor: palette.ink, inkBarColor: palette.ink },
-    Table: { headerBg: palette.soft, borderColor: '#DDDDDD' },
-    Tag: { borderRadiusSM: 10 }
+    Button: { borderRadius: 4, controlHeight: 32, primaryShadow: 'none', defaultShadow: 'none', dangerShadow: 'none' },
+    Input: { borderRadius: 4, controlHeight: 32 },
+    InputNumber: { borderRadius: 4, controlHeight: 32 },
+    Select: { borderRadius: 4, controlHeight: 32 },
+    Modal: { borderRadiusLG: 8 },
+    Card: { borderRadiusLG: 6 },
+    Tabs: { itemSelectedColor: palette.forest, inkBarColor: palette.forest },
+    Table: { headerBg: palette.soft, borderColor: '#E5EAF0' },
+    Tag: { borderRadiusSM: 3 }
   }
 };

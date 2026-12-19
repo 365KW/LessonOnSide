@@ -273,6 +273,11 @@
   "ui.teacher.quick.results": "结果",
   "ui.teacher.quick.noResponse": "暂无快速问答。",
   "ui.teacher.quick.answerCount": "{0} 人作答",
+  "ui.teacher.quick.correctCount": "答对 {0} 人",
+  "ui.teacher.quick.noAnswers": "无人作答。",
+  "ui.teacher.quick.history": "历史记录",
+  "ui.teacher.quick.historyEmpty": "暂无历史记录。",
+  "ui.teacher.quick.historyDetail": "历史详情",
   "ui.teacher.quick.emptyForm": "请填写问题和每个选项。",
   "ui.common.delete": "删除",
   "ui.common.move": "移动",
@@ -518,5 +523,8 @@
   "ui.common.answers": "作答情况",
   "ui.teacher.guides.latestOnly": "只显示所选班级最近一次发布的结果。",
   "ui.teacher.testing.latestOnly": "只显示所选班级最近一次发布的结果。",
-  "ui.teacher.typing.recordsHint": "按班级筛选，默认显示最近一次练习的结果。"
+  "ui.teacher.typing.recordsHint": "按班级筛选，默认显示最近一次练习的结果。",
+  "ui.teacher.login.subtitle": "教师控制台",
+  "ui.student.login.subtitle": "学生端",
+  "ui.teacher.classroom.seatCount": "共 {0} 个座位"
 }

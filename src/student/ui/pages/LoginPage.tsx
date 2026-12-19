@@ -136,16 +136,19 @@ export default function LoginPage() {
   return (
     <section className="login-screen">
       <header className="login-head">
-        <button className="login-logo" type="button" onClick={() => setSettingsOpen(true)} title={t('ui.common.settings')} aria-label={t('ui.common.settings')}><GearIcon width={18} height={18} /></button>
+        <button className="login-logo" type="button" onClick={() => setSettingsOpen(true)} title={t('ui.common.settings')} aria-label={t('ui.common.settings')}><GearIcon width={16} height={16} /></button>
         <span className="class-pill" title={t('ui.student.login.currentClassHint')}>
-          <GridIcon width={15} height={15} />
+          <GridIcon width={14} height={14} />
           <span>{offline ? t('ui.connection.offline') : status ? status.cls : t('ui.connection.checking')}</span>
         </span>
       </header>
 
       <div className="login-body">
         <div className="login-panel">
-          <div className="login-icon">LessonOnSide</div>
+          <div className="login-icon">
+            <strong>LessonOnSide</strong>
+            <span>{t('ui.student.login.subtitle')}</span>
+          </div>
           {mode === 'login' ? (
             <Form layout="vertical" onFinish={login}>
               <Form.Item label={t('ui.common.name')}>

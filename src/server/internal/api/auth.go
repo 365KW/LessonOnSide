@@ -44,11 +44,52 @@ type studentUser struct {
 	LoginTime string `json:"loginTime"`
 }
 
-type loginResponse struct {
+type teacherLoginResponse struct {
+	Token string      `json:"token"`
+	Role  string      `json:"role"`
+	User  teacherUser `json:"user"`
+}
+
+type studentLoginResponse struct {
 	Token     string             `json:"token"`
 	Role      string             `json:"role"`
-	User      any                `json:"user"`
+	User      studentUser        `json:"user"`
 	Classroom *classroomSnapshot `json:"classroom,omitempty"`
+}
+
+type meTeacherResponse struct {
+	Role string      `json:"role"`
+	User teacherUser `json:"user"`
+}
+
+type meStudentResponse struct {
+	Role      string             `json:"role"`
+	User      studentUser        `json:"user"`
+	Classroom *classroomSnapshot `json:"classroom"`
+}
+
+type teacherOnlineEvent struct {
+	TeacherID   int64  `json:"teacherId"`
+	DisplayName string `json:"displayName"`
+}
+
+type studentOnlineEvent struct {
+	Class       string `json:"class"`
+	ClassID     int64  `json:"classId"`
+	StudentID   int64  `json:"studentId"`
+	StudentName string `json:"studentName"`
+	Seat        int    `json:"seat"`
+	Machine     string `json:"machine"`
+	LoginTime   string `json:"loginTime"`
+	OccupiedBy  string `json:"occupiedBy"`
+}
+
+type studentOfflineEvent struct {
+	ClassID     int64  `json:"classId"`
+	StudentID   int64  `json:"studentId"`
+	StudentName string `json:"studentName"`
+	Seat        int64  `json:"seat"`
+	Machine     string `json:"machine"`
 }
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
@@ -124,10 +165,10 @@ func (s *Server) loginTeacher(w http.ResponseWriter, r *http.Request, req loginR
 		return
 	}
 	_, _ = s.db.ExecContext(r.Context(), `UPDATE teacher SET last_seen_at = ? WHERE id = ?`, now(), id)
-	s.publish(r.Context(), "teacher.online", map[string]any{"teacherId": id, "displayName": displayName})
+	s.publish(r.Context(), "teacher.online", teacherOnlineEvent{TeacherID: id, DisplayName: displayName})
 	s.login.reset(clientIP(r))
 
-	writeJSON(w, http.StatusOK, loginResponse{
+	writeJSON(w, http.StatusOK, teacherLoginResponse{
 		Token: token,
 		Role:  "teacher",
 		User:  teacherUser{ID: id, Username: username, DisplayName: displayName},
@@ -242,15 +283,15 @@ func (s *Server) loginStudent(w http.ResponseWriter, r *http.Request, req loginR
 		return
 	}
 	_, _ = s.db.ExecContext(r.Context(), `UPDATE student SET last_seen_at = ? WHERE id = ?`, loginTime, studentID)
-	s.publish(r.Context(), "student.online", map[string]any{
-		"class":       state.Class.Name,
-		"classId":     state.Class.ID,
-		"studentId":   studentID,
-		"studentName": studentName,
-		"seat":        machine.Seat,
-		"machine":     machine.Label,
-		"loginTime":   loginTime,
-		"occupiedBy":  studentName,
+	s.publish(r.Context(), "student.online", studentOnlineEvent{
+		Class:       state.Class.Name,
+		ClassID:     state.Class.ID,
+		StudentID:   studentID,
+		StudentName: studentName,
+		Seat:        machine.Seat,
+		Machine:     machine.Label,
+		LoginTime:   loginTime,
+		OccupiedBy:  studentName,
 	})
 
 	snapshot, err := s.snapshotFor(r.Context(), session{
@@ -260,7 +301,7 @@ func (s *Server) loginStudent(w http.ResponseWriter, r *http.Request, req loginR
 		slog.Error("student snapshot", "error", err)
 	}
 	s.login.reset(clientIP(r))
-	writeJSON(w, http.StatusOK, loginResponse{
+	writeJSON(w, http.StatusOK, studentLoginResponse{
 		Token: token,
 		Role:  "student",
 		User: studentUser{
@@ -285,15 +326,15 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request, sess sessi
 	if sess.Role == "student" {
 		var name string
 		_ = s.db.QueryRowContext(r.Context(), `SELECT name FROM student WHERE id = ?`, sess.StudentID).Scan(&name)
-		s.publish(r.Context(), "student.offline", map[string]any{
-			"classId":     sess.ClassID,
-			"studentId":   sess.StudentID,
-			"studentName": name,
-			"seat":        sess.SeatNo,
-			"machine":     sess.Machine,
+		s.publish(r.Context(), "student.offline", studentOfflineEvent{
+			ClassID:     sess.ClassID,
+			StudentID:   sess.StudentID,
+			StudentName: name,
+			Seat:        sess.SeatNo,
+			Machine:     sess.Machine,
 		})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	writeJSON(w, http.StatusOK, okResponse{OK: true})
 }
 
 func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request, sess session) {
@@ -313,7 +354,7 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request, se
 		lookup    string
 		update    string
 		revoke    string
-		args      []any
+		args      []interface{}
 	)
 	switch sess.Role {
 	case "teacher":
@@ -321,13 +362,13 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request, se
 		lookup = `SELECT password_hash FROM teacher WHERE id = ?`
 		update = `UPDATE teacher SET password_hash = ? WHERE id = ?`
 		revoke = `DELETE FROM session WHERE role = 'teacher' AND token_hash <> ?`
-		args = []any{sess.TokenHash}
+		args = []interface{}{sess.TokenHash}
 	case "student":
 		accountID = sess.StudentID
 		lookup = `SELECT password_hash FROM student WHERE id = ?`
 		update = `UPDATE student SET password_hash = ? WHERE id = ?`
 		revoke = `DELETE FROM session WHERE role = 'student' AND student_id = ? AND token_hash <> ?`
-		args = []any{accountID, sess.TokenHash}
+		args = []interface{}{accountID, sess.TokenHash}
 	default:
 		writeError(w, http.StatusForbidden, "forbidden", "Account required.")
 		return
@@ -364,7 +405,7 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request, se
 		writeError(w, http.StatusInternalServerError, "internal_error", "Could not change the password.")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	writeJSON(w, http.StatusOK, okResponse{OK: true})
 }
 
 func (s *Server) handleMe(w http.ResponseWriter, r *http.Request, sess session) {
@@ -377,7 +418,7 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request, sess session) 
 			writeError(w, http.StatusUnauthorized, "unauthorized", "Teacher account not found.")
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"role": "teacher", "user": u})
+		writeJSON(w, http.StatusOK, meTeacherResponse{Role: "teacher", User: u})
 		return
 	}
 
@@ -393,7 +434,7 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request, sess session) 
 	}
 	u.Machine = sess.Machine
 	snapshot, _ := s.snapshotFor(r.Context(), sess)
-	writeJSON(w, http.StatusOK, map[string]any{"role": "student", "user": u, "classroom": snapshot})
+	writeJSON(w, http.StatusOK, meStudentResponse{Role: "student", User: u, Classroom: snapshot})
 }
 
 func (s *Server) createSession(ctx context.Context, sess session, createdAt ...string) error {

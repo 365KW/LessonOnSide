@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 import type { CSSProperties } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { apiMessage } from '../../../shared/errors';
-import { downloadBlob, formatTime, pad, shortFingerprint } from '../../../shared/format';
+import { downloadBlob, formatElapsed, formatTime, pad, shortFingerprint } from '../../../shared/format';
 import { useI18n } from '../../../shared/i18n';
 import type { AccessCode, EnrollmentRequestInfo, PresenceInfo, StudentHistory, StudentInfo } from '../../../shared/types';
 import { API } from '../api';
@@ -91,6 +91,10 @@ export default function ManagementPage() {
     })();
     return () => { alive = false; };
   }, [selectedClassId, t]);
+
+  useEffect(() => {
+    if (classId) setSelectedClassId((current) => current || Number(classId));
+  }, [classId]);
 
   useEffect(() => {
     if (!code) return;
@@ -405,7 +409,7 @@ export default function ManagementPage() {
                   </td>
                   <td className="machine-fp">{item.fingerprint ? shortFingerprint(item.fingerprint) : t('ui.common.notEnrolled')}</td>
                   <td>{formatTime(item.fingerprintUpdatedAt)}</td>
-                  <td><Button size="small" onClick={() => resetFingerprint(Number(item.seat))}>{t('ui.teacher.management.resetFingerprint')}</Button></td>
+                  <td><Button size="small" disabled={!item.fingerprint} onClick={() => resetFingerprint(Number(item.seat))}>{t('ui.teacher.management.resetFingerprint')}</Button></td>
                 </tr>
               ))}
               {!machineMap.filter((item) => Number(item.seat) <= (seatCount || 60)).length ? <tr><td colSpan={5} className="hint">{t('ui.teacher.management.noComputersMapped')}</td></tr> : null}
@@ -656,7 +660,7 @@ export default function ManagementPage() {
                   <td>{Number(item.wpm).toFixed(1)}</td>
                   <td>{item.correct}</td>
                   <td>{item.errors}</td>
-                  <td>{Math.round(Number(item.elapsedMs) / 1000)}s</td>
+                  <td>{formatElapsed(item.elapsedMs)}</td>
                   <td>{formatTime(item.submittedAt)}</td>
                 </tr>
               ))}

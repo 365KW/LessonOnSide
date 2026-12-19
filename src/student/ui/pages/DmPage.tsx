@@ -4,7 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import AttachmentCard from '../../../shared/AttachmentCard';
 import { apiMessage } from '../../../shared/errors';
 import { downloadBlob, formatTime, readFileBase64 } from '../../../shared/format';
-import { AttachIcon, CloseIcon, SendIcon } from '../../../shared/icons';
+import { ArrowLeftIcon, AttachIcon, CloseIcon, SendIcon } from '../../../shared/icons';
 import { useI18n } from '../../../shared/i18n';
 import type { SendMessageBody } from '../../../shared/types';
 import { API } from '../api';
@@ -101,7 +101,7 @@ export default function DmPage() {
     <section className="page active">
       <header className="dm-bar">
         <div className="ws-left">
-          <button className="ws-icon" type="button" onClick={() => navigate('/home')} aria-label={t('ui.common.back')}>←</button>
+          <button className="ws-icon" type="button" onClick={() => navigate('/home')} aria-label={t('ui.common.back')}><ArrowLeftIcon width={17} height={17} /></button>
           <strong>{t('ui.common.teacher')}</strong>
         </div>
       </header>

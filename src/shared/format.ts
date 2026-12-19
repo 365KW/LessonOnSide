@@ -9,6 +9,15 @@ export function formatTime(value?: string | null): string {
     : date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 }
 
+export function formatElapsed(ms: number | null | undefined) {
+  const total = Math.max(0, Math.round((Number(ms) || 0) / 1000));
+  if (total < 60) return `${total}s`;
+  const minutes = Math.floor(total / 60);
+  const seconds = total % 60;
+  if (seconds === 0) return `${minutes}m`;
+  return `${minutes}m${String(seconds).padStart(2, '0')}s`;
+}
+
 export function shortFingerprint(value?: string | null): string {
   const text = String(value || '');
   return text.length > 20 ? text.slice(0, 12) + '…' + text.slice(-6) : text || '—';

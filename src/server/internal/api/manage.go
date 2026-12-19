@@ -13,6 +13,64 @@ type moveStudentRequest struct {
 	Seat    int   `json:"seat"`
 }
 
+type studentMovedEvent struct {
+	StudentID int64 `json:"studentId"`
+	ClassID   int64 `json:"classId"`
+	Seat      int   `json:"seat"`
+}
+
+type studentUpdatedResponse struct {
+	OK      bool  `json:"ok"`
+	ID      int64 `json:"id"`
+	ClassID int64 `json:"classId"`
+	Seat    int   `json:"seat"`
+}
+
+type releasedStudentOfflineEvent struct {
+	ClassID     int64  `json:"classId"`
+	StudentID   int64  `json:"studentId"`
+	StudentName string `json:"studentName"`
+	Seat        int    `json:"seat"`
+}
+
+type studentRemovedEvent struct {
+	StudentID int64 `json:"studentId"`
+}
+
+type classesChangedEvent struct {
+	ClassesChanged bool `json:"classesChanged"`
+}
+
+type classDeletedResponse struct {
+	OK      bool  `json:"ok"`
+	ID      int64 `json:"id"`
+	MovedTo int64 `json:"movedTo"`
+}
+
+type exportClassRow struct {
+	ID    int64  `json:"id"`
+	Grade string `json:"grade"`
+	Name  string `json:"name"`
+	Room  string `json:"room"`
+}
+
+type exportStudentRow struct {
+	ID        int64  `json:"id"`
+	ClassID   int64  `json:"class_id"`
+	SeatNo    int    `json:"seat_no"`
+	StudentNo string `json:"student_no"`
+	Name      string `json:"name"`
+	Points    int    `json:"points"`
+	Status    string `json:"status"`
+}
+
+type exportContentRow struct {
+	ID      int64  `json:"id"`
+	Title   string `json:"title"`
+	Status  string `json:"status"`
+	Version int    `json:"version"`
+}
+
 func (s *Server) handleStudentPlacement(w http.ResponseWriter, r *http.Request, sess session) {
 	if !requireTeacher(w, sess) {
 		return
@@ -87,8 +145,8 @@ func (s *Server) handleStudentPlacement(w http.ResponseWriter, r *http.Request, 
 		writeError(w, http.StatusInternalServerError, "internal_error", "Could not move the student.")
 		return
 	}
-	s.publish(r.Context(), "student.updated", map[string]any{"studentId": id, "classId": req.ClassID, "seat": req.Seat})
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "id": id, "classId": req.ClassID, "seat": req.Seat})
+	s.publish(r.Context(), "student.updated", studentMovedEvent{StudentID: id, ClassID: req.ClassID, Seat: req.Seat})
+	writeJSON(w, http.StatusOK, studentUpdatedResponse{OK: true, ID: id, ClassID: req.ClassID, Seat: req.Seat})
 }
 
 func (s *Server) handleReleaseStudentSession(w http.ResponseWriter, r *http.Request, sess session) {
@@ -130,8 +188,8 @@ func (s *Server) handleReleaseStudentSession(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusInternalServerError, "internal_error", "Could not release the machine.")
 		return
 	}
-	s.publish(r.Context(), "student.offline", map[string]any{
-		"classId": classID, "studentId": id, "studentName": name, "seat": seat,
+	s.publish(r.Context(), "student.offline", releasedStudentOfflineEvent{
+		ClassID: classID, StudentID: id, StudentName: name, Seat: seat,
 	})
 	s.respondClassroom(w, r, sess)
 }
@@ -184,8 +242,8 @@ func (s *Server) handleDeleteStudent(w http.ResponseWriter, r *http.Request, ses
 		writeError(w, http.StatusInternalServerError, "internal_error", "Could not delete the student.")
 		return
 	}
-	s.publish(r.Context(), "student.removed", map[string]any{"studentId": id})
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "id": id})
+	s.publish(r.Context(), "student.removed", studentRemovedEvent{StudentID: id})
+	writeJSON(w, http.StatusOK, okIDResponse{OK: true, ID: id})
 }
 
 func (s *Server) handleDeleteClass(w http.ResponseWriter, r *http.Request, sess session) {
@@ -303,8 +361,8 @@ func (s *Server) handleDeleteClass(w http.ResponseWriter, r *http.Request, sess 
 		writeError(w, http.StatusInternalServerError, "internal_error", "Could not delete the class.")
 		return
 	}
-	s.publish(r.Context(), "classroom.updated", map[string]any{"classesChanged": true})
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "id": id, "movedTo": moveTo})
+	s.publish(r.Context(), "classroom.updated", classesChangedEvent{ClassesChanged: true})
+	writeJSON(w, http.StatusOK, classDeletedResponse{OK: true, ID: id, MovedTo: moveTo})
 }
 
 func pathIDQuery(r *http.Request, name string) (int64, bool) {
@@ -321,67 +379,81 @@ func (s *Server) handleExport(w http.ResponseWriter, r *http.Request, sess sessi
 		return
 	}
 	type exportData struct {
-		GeneratedAt string           `json:"generatedAt"`
-		Classes     []map[string]any `json:"classes"`
-		Students    []map[string]any `json:"students"`
-		Guides      []map[string]any `json:"guides"`
-		Quizzes     []map[string]any `json:"quizzes"`
+		GeneratedAt string             `json:"generatedAt"`
+		Classes     []exportClassRow   `json:"classes"`
+		Students    []exportStudentRow `json:"students"`
+		Guides      []exportContentRow `json:"guides"`
+		Quizzes     []exportContentRow `json:"quizzes"`
 	}
-	dump := func(query string) ([]map[string]any, error) {
+	dumpClasses := func() ([]exportClassRow, error) {
+		rows, err := s.db.QueryContext(r.Context(), `SELECT id, grade, name, room FROM class ORDER BY id`)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		out := make([]exportClassRow, 0, 16)
+		for rows.Next() {
+			var item exportClassRow
+			if err := rows.Scan(&item.ID, &item.Grade, &item.Name, &item.Room); err != nil {
+				return nil, err
+			}
+			out = append(out, item)
+		}
+		return out, rows.Err()
+	}
+	dumpStudents := func() ([]exportStudentRow, error) {
+		rows, err := s.db.QueryContext(r.Context(),
+			`SELECT id, class_id, seat_no, student_no, name, points, status FROM student ORDER BY class_id, seat_no`)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		out := make([]exportStudentRow, 0, 16)
+		for rows.Next() {
+			var item exportStudentRow
+			if err := rows.Scan(&item.ID, &item.ClassID, &item.SeatNo, &item.StudentNo,
+				&item.Name, &item.Points, &item.Status); err != nil {
+				return nil, err
+			}
+			out = append(out, item)
+		}
+		return out, rows.Err()
+	}
+	dumpContent := func(query string) ([]exportContentRow, error) {
 		rows, err := s.db.QueryContext(r.Context(), query)
 		if err != nil {
 			return nil, err
 		}
 		defer rows.Close()
-		columns, err := rows.Columns()
-		if err != nil {
-			return nil, err
-		}
-		out := make([]map[string]any, 0, 16)
+		out := make([]exportContentRow, 0, 16)
 		for rows.Next() {
-			values := make([]any, len(columns))
-			pointers := make([]any, len(columns))
-			for i := range values {
-				pointers[i] = &values[i]
-			}
-			if err := rows.Scan(pointers...); err != nil {
+			var item exportContentRow
+			if err := rows.Scan(&item.ID, &item.Title, &item.Status, &item.Version); err != nil {
 				return nil, err
-			}
-			item := make(map[string]any, len(columns))
-			for i, column := range columns {
-				switch value := values[i].(type) {
-				case []byte:
-					item[column] = string(value)
-				default:
-					item[column] = value
-				}
 			}
 			out = append(out, item)
 		}
-		if err := rows.Err(); err != nil {
-			return nil, err
-		}
-		return out, nil
+		return out, rows.Err()
 	}
-	classes, err := dump(`SELECT id, grade, name, room FROM class ORDER BY id`)
+	classes, err := dumpClasses()
 	if err != nil {
 		slog.Error("export classes", "error", err)
 		writeError(w, http.StatusInternalServerError, "internal_error", "Could not export data.")
 		return
 	}
-	students, err := dump(`SELECT id, class_id, seat_no, student_no, name, points, status FROM student ORDER BY class_id, seat_no`)
+	students, err := dumpStudents()
 	if err != nil {
 		slog.Error("export students", "error", err)
 		writeError(w, http.StatusInternalServerError, "internal_error", "Could not export data.")
 		return
 	}
-	guides, err := dump(`SELECT id, title, status, version FROM guide ORDER BY id`)
+	guides, err := dumpContent(`SELECT id, title, status, version FROM guide ORDER BY id`)
 	if err != nil {
 		slog.Error("export guides", "error", err)
 		writeError(w, http.StatusInternalServerError, "internal_error", "Could not export data.")
 		return
 	}
-	quizzes, err := dump(`SELECT id, title, status, version FROM quiz ORDER BY id`)
+	quizzes, err := dumpContent(`SELECT id, title, status, version FROM quiz ORDER BY id`)
 	if err != nil {
 		slog.Error("export quizzes", "error", err)
 		writeError(w, http.StatusInternalServerError, "internal_error", "Could not export data.")

@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { formatTime } from '../../../shared/format';
+import { BookIcon, ClipboardIcon, KeyboardIcon } from '../../../shared/icons';
 import { instructionHtml } from '../../../shared/instruction';
 import { useI18n } from '../../../shared/i18n';
 import QuickResponseMessage from '../components/QuickResponseMessage';
@@ -37,9 +38,9 @@ export default function HomePage() {
   }
 
   const rows = [
-    { key: 'guide', no: '01', title: t('ui.common.guide'), desc: t('ui.teacher.guides.description'), done: tasks.guide, action: t('ui.student.home.openGuide'), to: '/guide' },
-    { key: 'testing', no: '02', title: t('ui.common.testing'), desc: t('ui.teacher.testing.description'), done: tasks.testing, action: t(tasks.testing ? 'ui.student.home.reviewTesting' : 'ui.student.home.startTesting'), to: '/testing' },
-    { key: 'typing', no: '03', title: t('ui.common.typing'), desc: t('ui.teacher.typing.description'), done: tasks.typing, action: t('ui.student.home.practiceTyping'), to: '/typing' }
+    { key: 'guide', icon: <BookIcon width={17} height={17} />, title: t('ui.common.guide'), desc: t('ui.teacher.guides.description'), done: tasks.guide, action: t('ui.student.home.openGuide'), to: '/guide' },
+    { key: 'testing', icon: <ClipboardIcon width={17} height={17} />, title: t('ui.common.testing'), desc: t('ui.teacher.testing.description'), done: tasks.testing, action: t(tasks.testing ? 'ui.student.home.reviewTesting' : 'ui.student.home.startTesting'), to: '/testing' },
+    { key: 'typing', icon: <KeyboardIcon width={17} height={17} />, title: t('ui.common.typing'), desc: t('ui.teacher.typing.description'), done: tasks.typing, action: t('ui.student.home.practiceTyping'), to: '/typing' }
   ];
 
   return (
@@ -53,12 +54,13 @@ export default function HomePage() {
           <article className="home-card" key={row.key}>
             <div>
               <div className="home-card-head">
+                <span className="home-card-icon" aria-hidden="true">{row.icon}</span>
                 <h2>{row.title}</h2>
+                {row.done ? <span className="home-card-state">{t('ui.common.completed')}</span> : null}
               </div>
               <p>{row.desc}</p>
             </div>
             <div className="card-bottom">
-              <span className="card-index">{row.no}</span>
               <button className="card-btn" type="button" onClick={() => navigate(row.to)}>{row.action}</button>
             </div>
           </article>

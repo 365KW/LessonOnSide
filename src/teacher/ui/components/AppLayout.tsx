@@ -11,7 +11,8 @@ import {
   HomeworkIcon,
   KeyboardIcon,
   LogoutIcon,
-  SlidersIcon
+  SlidersIcon,
+  UserIcon
 } from '../../../shared/icons';
 import { useI18n } from '../../../shared/i18n';
 import SoftwareInfoModal from '../../../shared/software';
@@ -43,7 +44,7 @@ export default function AppLayout() {
   const [homeworkMaxMb, setHomeworkMaxMb] = useState(10);
   const [settingsNote, setSettingsNote] = useState('');
   const connected = useTeacherEvents(true);
-  const displayName = teacherName || 'Teacher';
+  const displayName = teacherName || t('ui.common.teacher');
 
   async function changePassword() {
     setPasswordNote('');
@@ -91,7 +92,7 @@ export default function AppLayout() {
     <div className="app">
       <header className="topbar">
         <div className="topbar-left">
-          <span className="teacher-avatar">{displayName === 'TeacherName' ? 'T' : displayName.slice(0, 1).toUpperCase()}</span>
+          <span className="teacher-avatar" aria-hidden="true"><UserIcon width={15} height={15} /></span>
           <span className="teacher-name">{displayName}</span>
         </div>
         <div className="topbar-right">
@@ -104,31 +105,39 @@ export default function AppLayout() {
 
       <div className="shell">
         <nav className="rail" aria-label={t('ui.teacher.shell.nav')}>
-          <div className="rail-group">
-            {NAV_ITEMS.map((item) => (
-              <Tooltip key={item.to} title={t(item.key)} placement="right">
-                <NavLink
-                  to={item.to}
-                  className={({ isActive }) => `rail-btn${isActive ? ' active' : ''}`}
-                  aria-label={t(item.key)}
-                >
-                  {item.icon}
-                  {item.dot === 'manage' && enrollmentRequests.length ? <span className="rail-dot" /> : null}
-                </NavLink>
-              </Tooltip>
-            ))}
+          <div className="rail-brand">
+            <span className="rail-brand-text">LessonOnSide</span>
           </div>
-          <div className="rail-group">
-            <Tooltip title={t('ui.common.settings')} placement="right">
-              <button className="rail-btn plain" type="button" onClick={openSettings} aria-label={t('ui.common.settings')}>
-                <GearIcon />
-              </button>
-            </Tooltip>
-            <Tooltip title={t('ui.common.logOut')} placement="right">
-              <button className="rail-btn plain" type="button" onClick={logout} aria-label={t('ui.common.logOut')}>
-                <LogoutIcon />
-              </button>
-            </Tooltip>
+          <div className="rail-scroll">
+            <div className="rail-group">
+              {NAV_ITEMS.map((item) => (
+                <Tooltip key={item.to} title={t(item.key)} placement="right">
+                  <NavLink
+                    to={item.to}
+                    className={({ isActive }) => `rail-btn${isActive ? ' active' : ''}`}
+                    aria-label={t(item.key)}
+                  >
+                    {item.icon}
+                    <span className="rail-label">{t(item.key)}</span>
+                    {item.dot === 'manage' && enrollmentRequests.length ? <span className="rail-dot" /> : null}
+                  </NavLink>
+                </Tooltip>
+              ))}
+            </div>
+            <div className="rail-group rail-foot">
+              <Tooltip title={t('ui.common.settings')} placement="right">
+                <button className="rail-btn plain" type="button" onClick={openSettings} aria-label={t('ui.common.settings')}>
+                  <GearIcon />
+                  <span className="rail-label">{t('ui.common.settings')}</span>
+                </button>
+              </Tooltip>
+              <Tooltip title={t('ui.common.logOut')} placement="right">
+                <button className="rail-btn plain" type="button" onClick={logout} aria-label={t('ui.common.logOut')}>
+                  <LogoutIcon />
+                  <span className="rail-label">{t('ui.common.logOut')}</span>
+                </button>
+              </Tooltip>
+            </div>
           </div>
         </nav>
 

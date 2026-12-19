@@ -27,6 +27,28 @@ type approveEnrollmentRequest struct {
 	Seat int `json:"seat"`
 }
 
+type enrollmentRequestedEvent struct {
+	ID       int64  `json:"id"`
+	Hostname string `json:"hostname"`
+}
+
+type enrollmentRequestedResponse struct {
+	ID     int64  `json:"id"`
+	Status string `json:"status"`
+}
+
+type enrollmentApprovedMachineEvent struct {
+	Seat               int    `json:"seat"`
+	Hostname           string `json:"hostname"`
+	FingerprintChanged bool   `json:"fingerprintChanged"`
+}
+
+type enrollmentResolvedEvent struct {
+	ID     int64  `json:"id"`
+	Status string `json:"status"`
+	Seat   int    `json:"seat,omitempty"`
+}
+
 func (s *Server) handleEnrollmentRequest(w http.ResponseWriter, r *http.Request) {
 	if !s.login.allow("enroll:" + clientIP(r)) {
 		w.Header().Set("Retry-After", "60")
@@ -66,16 +88,16 @@ func (s *Server) handleEnrollmentRequest(w http.ResponseWriter, r *http.Request)
 			return
 		}
 		id, _ = result.LastInsertId()
-		s.publish(r.Context(), "enrollment.requested", map[string]any{
-			"id":       id,
-			"hostname": hostname,
+		s.publish(r.Context(), "enrollment.requested", enrollmentRequestedEvent{
+			ID:       id,
+			Hostname: hostname,
 		})
 	} else if err != nil {
 		slog.Error("find enrollment request", "error", err)
 		writeError(w, http.StatusInternalServerError, "internal_error", "Could not send the request.")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"id": id, "status": "pending"})
+	writeJSON(w, http.StatusOK, enrollmentRequestedResponse{ID: id, Status: "pending"})
 }
 
 func (s *Server) listEnrollmentRequests(ctx context.Context) ([]enrollmentRequestInfo, error) {
@@ -198,11 +220,11 @@ func (s *Server) handleApproveEnrollment(w http.ResponseWriter, r *http.Request,
 		return
 	}
 
-	s.publish(r.Context(), "machine.updated", map[string]any{
-		"seat": req.Seat, "hostname": hostname, "fingerprintChanged": true,
+	s.publish(r.Context(), "machine.updated", enrollmentApprovedMachineEvent{
+		Seat: req.Seat, Hostname: hostname, FingerprintChanged: true,
 	})
-	s.publish(r.Context(), "enrollment.resolved", map[string]any{
-		"id": id, "status": "approved", "seat": req.Seat,
+	s.publish(r.Context(), "enrollment.resolved", enrollmentResolvedEvent{
+		ID: id, Status: "approved", Seat: req.Seat,
 	})
 	writeJSON(w, http.StatusOK, machineIdentityInfo{
 		Seat:                 req.Seat,
@@ -243,8 +265,8 @@ func (s *Server) handleRejectEnrollment(w http.ResponseWriter, r *http.Request, 
 		writeError(w, http.StatusConflict, "request_resolved", "This request was already handled.")
 		return
 	}
-	s.publish(r.Context(), "enrollment.resolved", map[string]any{
-		"id": id, "status": "rejected",
+	s.publish(r.Context(), "enrollment.resolved", enrollmentResolvedEvent{
+		ID: id, Status: "rejected",
 	})
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "id": id})
+	writeJSON(w, http.StatusOK, okIDResponse{OK: true, ID: id})
 }

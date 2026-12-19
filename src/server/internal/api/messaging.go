@@ -45,6 +45,37 @@ type muteRequest struct {
 	Reason  string `json:"reason"`
 }
 
+type messageStudentRef struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+}
+
+type messageConversationResponse struct {
+	Student    messageStudentRef `json:"student"`
+	Messages   []messageInfo     `json:"messages"`
+	MutedUntil string            `json:"mutedUntil"`
+}
+
+type messageThreadsResponse struct {
+	Threads []messageThreadInfo `json:"threads"`
+}
+
+type messageNewEvent struct {
+	ID        int64  `json:"id"`
+	StudentID int64  `json:"studentId"`
+	From      string `json:"from"`
+}
+
+type muteUpdatedEvent struct {
+	StudentID int64  `json:"studentId"`
+	Until     string `json:"until"`
+}
+
+type muteResponse struct {
+	OK         bool   `json:"ok"`
+	MutedUntil string `json:"mutedUntil"`
+}
+
 func (s *Server) mutedUntil(ctx context.Context, studentID int64) string {
 	var until sql.NullString
 	err := s.db.QueryRowContext(ctx, `SELECT until FROM mute WHERE student_id = ?`, studentID).Scan(&until)
@@ -139,10 +170,10 @@ func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request, sess ses
 		writeError(w, http.StatusInternalServerError, "internal_error", "Could not load messages.")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"student":    map[string]any{"id": studentID, "name": name},
-		"messages":   list,
-		"mutedUntil": s.mutedUntil(r.Context(), studentID),
+	writeJSON(w, http.StatusOK, messageConversationResponse{
+		Student:    messageStudentRef{ID: studentID, Name: name},
+		Messages:   list,
+		MutedUntil: s.mutedUntil(r.Context(), studentID),
 	})
 }
 
@@ -179,7 +210,7 @@ func (s *Server) listMessageThreads(w http.ResponseWriter, r *http.Request, clas
 		writeError(w, http.StatusInternalServerError, "internal_error", "Could not load threads.")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"threads": threads})
+	writeJSON(w, http.StatusOK, messageThreadsResponse{Threads: threads})
 }
 
 func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request, sess session) {
@@ -263,7 +294,7 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request, sess sessio
 		return
 	}
 	id, _ := result.LastInsertId()
-	s.publish(r.Context(), "message.new", map[string]any{"id": id, "studentId": studentID, "from": sess.Role})
+	s.publish(r.Context(), "message.new", messageNewEvent{ID: id, StudentID: studentID, From: sess.Role})
 	writeJSON(w, http.StatusOK, messageInfo{
 		ID: id, From: sess.Role, Body: body, AttachmentName: attachmentName,
 		CreatedAt: stamp, Read: false,
@@ -339,8 +370,8 @@ func (s *Server) handleStudentMute(w http.ResponseWriter, r *http.Request, sess 
 			writeError(w, http.StatusInternalServerError, "internal_error", "Could not update the mute.")
 			return
 		}
-		s.publish(r.Context(), "mute.updated", map[string]any{"studentId": id, "until": ""})
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "mutedUntil": ""})
+		s.publish(r.Context(), "mute.updated", muteUpdatedEvent{StudentID: id, Until: ""})
+		writeJSON(w, http.StatusOK, muteResponse{OK: true, MutedUntil: ""})
 		return
 	}
 
@@ -364,6 +395,6 @@ func (s *Server) handleStudentMute(w http.ResponseWriter, r *http.Request, sess 
 		writeError(w, http.StatusInternalServerError, "internal_error", "Could not update the mute.")
 		return
 	}
-	s.publish(r.Context(), "mute.updated", map[string]any{"studentId": id, "until": until})
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "mutedUntil": until})
+	s.publish(r.Context(), "mute.updated", muteUpdatedEvent{StudentID: id, Until: until})
+	writeJSON(w, http.StatusOK, muteResponse{OK: true, MutedUntil: until})
 }

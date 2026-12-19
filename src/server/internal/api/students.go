@@ -22,6 +22,21 @@ type studentRosterItem struct {
 	CreatedAt  string `json:"createdAt"`
 }
 
+type studentsResponse struct {
+	Students []studentRosterItem `json:"students"`
+}
+
+type studentUpdatedEvent struct {
+	StudentID   int64  `json:"studentId"`
+	StudentName string `json:"studentName"`
+	Seat        int    `json:"seat"`
+}
+
+type studentUpdateResponse struct {
+	OK      bool              `json:"ok"`
+	Student studentRosterItem `json:"student"`
+}
+
 func (s *Server) handleStudents(w http.ResponseWriter, r *http.Request, sess session) {
 	if !requireTeacher(w, sess) {
 		return
@@ -85,7 +100,7 @@ func (s *Server) handleStudents(w http.ResponseWriter, r *http.Request, sess ses
 		writeError(w, http.StatusInternalServerError, "internal_error", "Could not load the student list.")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"students": students})
+	writeJSON(w, http.StatusOK, studentsResponse{Students: students})
 }
 
 func (s *Server) handleUpdateStudent(w http.ResponseWriter, r *http.Request, sess session) {
@@ -156,14 +171,14 @@ func (s *Server) handleUpdateStudent(w http.ResponseWriter, r *http.Request, ses
 		return
 	}
 
-	s.publish(r.Context(), "student.updated", map[string]any{
-		"studentId":   id,
-		"studentName": name,
-		"seat":        seat,
+	s.publish(r.Context(), "student.updated", studentUpdatedEvent{
+		StudentID:   id,
+		StudentName: name,
+		Seat:        seat,
 	})
-	writeJSON(w, http.StatusOK, map[string]any{
-		"ok":      true,
-		"student": studentRosterItem{ID: id, Name: name, Seat: seat},
+	writeJSON(w, http.StatusOK, studentUpdateResponse{
+		OK:      true,
+		Student: studentRosterItem{ID: id, Name: name, Seat: seat},
 	})
 }
 
@@ -211,6 +226,15 @@ type studentHistoryTyping struct {
 	Errors      int     `json:"errors"`
 	ElapsedMs   int     `json:"elapsedMs"`
 	SubmittedAt string  `json:"submittedAt"`
+}
+
+type studentHistoryResponse struct {
+	Student studentHistoryStudent  `json:"student"`
+	Session *studentHistorySession `json:"session"`
+	Mute    *studentHistoryMute    `json:"mute"`
+	Guides  []studentHistoryGuide  `json:"guides"`
+	Quizzes []studentHistoryQuiz   `json:"quizzes"`
+	Typing  []studentHistoryTyping `json:"typing"`
 }
 
 func (s *Server) handleStudentHistory(w http.ResponseWriter, r *http.Request, sess session) {
@@ -378,12 +402,12 @@ func (s *Server) handleStudentHistory(w http.ResponseWriter, r *http.Request, se
 		return
 	}
 
-	writeJSON(w, http.StatusOK, map[string]any{
-		"student": student,
-		"session": currentSession,
-		"mute":    currentMute,
-		"guides":  guides,
-		"quizzes": quizzes,
-		"typing":  typing,
+	writeJSON(w, http.StatusOK, studentHistoryResponse{
+		Student: student,
+		Session: currentSession,
+		Mute:    currentMute,
+		Guides:  guides,
+		Quizzes: quizzes,
+		Typing:  typing,
 	})
 }

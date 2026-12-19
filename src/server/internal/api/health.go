@@ -27,19 +27,33 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		status = "degraded"
 		code = http.StatusServiceUnavailable
 	}
-	writeJSON(w, code, map[string]any{
-		"service": "losd",
-		"status":  status,
-		"version": s.version,
-		"uptime":  time.Since(s.started).Round(time.Second).String(),
-		"time":    now(),
-		"sqlite": map[string]any{
-			"ok":      sqliteOK,
-			"version": sqliteVersion,
-		},
-		"clients": map[string]any{
-			"sessions": sessions,
-			"sse":      s.hub.Count(),
-		},
+	writeJSON(w, code, healthResponse{
+		Service: "losd",
+		Status:  status,
+		Version: s.version,
+		Uptime:  time.Since(s.started).Round(time.Second).String(),
+		Time:    now(),
+		SQLite:  healthSQLite{OK: sqliteOK, Version: sqliteVersion},
+		Clients: healthClients{Sessions: sessions, SSE: s.hub.Count()},
 	})
+}
+
+type healthResponse struct {
+	Service string        `json:"service"`
+	Status  string        `json:"status"`
+	Version string        `json:"version"`
+	Uptime  string        `json:"uptime"`
+	Time    string        `json:"time"`
+	SQLite  healthSQLite  `json:"sqlite"`
+	Clients healthClients `json:"clients"`
+}
+
+type healthSQLite struct {
+	OK      bool   `json:"ok"`
+	Version string `json:"version"`
+}
+
+type healthClients struct {
+	Sessions int `json:"sessions"`
+	SSE      int `json:"sse"`
 }

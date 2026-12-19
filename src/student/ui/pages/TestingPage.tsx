@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { apiMessage, errorCode } from '../../../shared/errors';
 import { formatTime } from '../../../shared/format';
-import { RefreshIcon } from '../../../shared/icons';
+import { ArrowLeftIcon, RefreshIcon } from '../../../shared/icons';
 import { useI18n } from '../../../shared/i18n';
 import type { QuizAssignmentDetail, QuizAssignmentSummary, QuizModule } from '../../../shared/types';
 import { API } from '../api';
@@ -300,7 +300,7 @@ export default function TestingPage() {
         <div className="test-list-view">
           <header className="ws-bar">
             <div className="ws-left">
-              <button className="ws-icon" type="button" onClick={() => navigate('/home')} aria-label={t('ui.common.back')}>←</button>
+              <button className="ws-icon" type="button" onClick={() => navigate('/home')} aria-label={t('ui.common.back')}><ArrowLeftIcon width={17} height={17} /></button>
               <strong>{t('ui.common.testing')}</strong>
             </div>
             <div className="ws-right">
@@ -330,7 +330,7 @@ export default function TestingPage() {
       ) : (
         <div className="test-layout">
           <aside className="test-nav">
-            <button className="test-exit" type="button" onClick={exit}>← {t('ui.common.back')}</button>
+            <button className="test-exit" type="button" onClick={exit}><ArrowLeftIcon width={15} height={15} />{t('ui.common.back')}</button>
             <div className="test-nav-head">
               <span>{t('ui.common.testing')}</span>
               {!detail.submittedAt ? <span className="test-timer">{elapsed}</span> : null}

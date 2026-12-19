@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { loadDraft, saveDraft } from '../../../shared/draft';
 import { apiMessage, errorMessage } from '../../../shared/errors';
 import { formatTime, pad } from '../../../shared/format';
+import { ArrowLeftIcon, ClipboardIcon, CloseIcon } from '../../../shared/icons';
 import { useI18n } from '../../../shared/i18n';
 import type { QuizBlank, QuizModule, QuizResultRow } from '../../../shared/types';
 import { API } from '../api';
@@ -507,7 +508,7 @@ export default function TestingPage() {
                           patchModule(index, { options, correct });
                         }}
                       >
-                        ×
+                        <CloseIcon width={13} height={13} />
                       </Button>
                     ) : <span />}
                   </div>
@@ -605,7 +606,7 @@ export default function TestingPage() {
                   <span className="block-actions" onClick={(event) => event.stopPropagation()}>
                     <Button size="small" disabled={index === 0} onClick={() => moveModule(index, -1)} aria-label={t('ui.common.moveUp')}>↑</Button>
                     <Button size="small" disabled={index === draft.modules.length - 1} onClick={() => moveModule(index, 1)} aria-label={t('ui.common.moveDown')}>↓</Button>
-                    <Button size="small" danger onClick={() => removeModule(index)} aria-label={t('ui.teacher.testing.removeModule')}>×</Button>
+                    <Button size="small" danger onClick={() => removeModule(index)} aria-label={t('ui.teacher.testing.removeModule')}><CloseIcon width={13} height={13} /></Button>
                   </span>
                 ) : null,
                 children: (
@@ -687,7 +688,7 @@ export default function TestingPage() {
     return (
       <section className="page active">
         <header className="guide-editor-bar">
-          <Button type="link" onClick={requestLeave}>← {t('ui.teacher.testing.allTesting')}</Button>
+          <Button type="link" onClick={requestLeave}><ArrowLeftIcon width={14} height={14} style={{ verticalAlign: '-2px', marginRight: 4 }} />{t('ui.teacher.testing.allTesting')}</Button>
           <div className="guide-editor-meta">
             <Tag {...(draft.status === 'archived' ? { color: 'green' } : {})}>{t(STATUS_LABEL[draft.status] || 'ui.common.draft')}</Tag>
             {readonly ? <Button onClick={() => clone(draft.id)}>{t('ui.teacher.testing.cloneAsDraft')}</Button> : null}
@@ -773,7 +774,7 @@ export default function TestingPage() {
           <div className="doc-head"><span /><span>{t('ui.common.testing')}</span><span>{t('ui.common.status')}</span><span>{t('ui.common.updated')}</span><span>{t('ui.common.actions')}</span></div>
           {rows.map((test) => (
             <div className="doc-row" key={test.id}>
-              <span className="doc-icon">{t('ui.common.testing')}</span>
+              <span className="doc-icon" aria-hidden="true"><ClipboardIcon width={15} height={15} /></span>
               <div className="doc-main">
                 <strong>{test.title}</strong>
                 <span>{t('ui.teacher.testing.questionCount', test.moduleCount)}</span>

@@ -74,6 +74,72 @@ type typingResultInfo struct {
 	SubmittedAt string  `json:"submittedAt"`
 }
 
+type typingEndedEvent struct {
+	SessionID int64 `json:"sessionId"`
+}
+
+type typingStartedEvent struct {
+	SessionID int64  `json:"sessionId"`
+	ClassID   int64  `json:"classId"`
+	Title     string `json:"title"`
+}
+
+type typingUpdatedEvent struct {
+	SessionID int64 `json:"sessionId"`
+	Allowed   bool  `json:"allowed"`
+}
+
+type typingResultEvent struct {
+	SessionID int64   `json:"sessionId"`
+	StudentID int64   `json:"studentId"`
+	WPM       float64 `json:"wpm"`
+}
+
+type typingArticlesResponse struct {
+	Articles []typingArticleInfo `json:"articles"`
+}
+
+type typingSessionsResponse struct {
+	Sessions []typingSessionInfo `json:"sessions"`
+}
+
+type typingAllowResponse struct {
+	OK      bool `json:"ok"`
+	Allowed bool `json:"allowed"`
+}
+
+type typingEndedResponse struct {
+	OK      bool   `json:"ok"`
+	EndedAt string `json:"endedAt"`
+}
+
+type typingResultsResponse struct {
+	Results []typingResultInfo `json:"results"`
+}
+
+type typingInactiveResponse struct {
+	Active bool `json:"active"`
+}
+
+type typingActiveResponse struct {
+	Active   bool                 `json:"active"`
+	Session  typingSessionInfo    `json:"session"`
+	Article  typingArticleInfo    `json:"article"`
+	Articles *[]typingArticleInfo `json:"articles,omitempty"`
+	Result   *typingResultInfo    `json:"result,omitempty"`
+}
+
+type typingResultResponse struct {
+	OK          bool    `json:"ok"`
+	WPM         float64 `json:"wpm"`
+	SubmittedAt string  `json:"submittedAt"`
+	Passed      bool    `json:"passed"`
+	StandardMin int     `json:"standardMin"`
+	StandardMax int     `json:"standardMax"`
+}
+
+type typingConfigEmptyResponse struct{}
+
 func typingExpired(startedAt string, minutes int) bool {
 	if startedAt == "" || minutes <= 0 {
 		return false
@@ -117,7 +183,7 @@ func (s *Server) endLiveTyping(ctx context.Context, classID int64) {
 			continue
 		}
 		if rows, _ := result.RowsAffected(); rows > 0 {
-			s.publish(ctx, "typing.ended", map[string]any{"sessionId": id})
+			s.publish(ctx, "typing.ended", typingEndedEvent{SessionID: id})
 		}
 	}
 }
@@ -135,7 +201,7 @@ func (s *Server) settleTypingSession(ctx context.Context, id int64, startedAt st
 	}
 	*endedAt = stamp
 	if rows, _ := result.RowsAffected(); rows > 0 {
-		s.publish(ctx, "typing.ended", map[string]any{"sessionId": id})
+		s.publish(ctx, "typing.ended", typingEndedEvent{SessionID: id})
 	}
 }
 
@@ -194,7 +260,7 @@ func (s *Server) handleTypingArticles(w http.ResponseWriter, r *http.Request, se
 		writeError(w, http.StatusInternalServerError, "internal_error", "Could not load articles.")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"articles": list})
+	writeJSON(w, http.StatusOK, typingArticlesResponse{Articles: list})
 }
 
 func (s *Server) handleTypingArticle(w http.ResponseWriter, r *http.Request, sess session) {
@@ -248,7 +314,7 @@ func (s *Server) handleTypingArticle(w http.ResponseWriter, r *http.Request, ses
 			writeError(w, http.StatusNotFound, "article_not_found", "Article not found.")
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "id": id})
+		writeJSON(w, http.StatusOK, okIDResponse{OK: true, ID: id})
 	case http.MethodDelete:
 		result, err := s.db.ExecContext(r.Context(), `DELETE FROM typing_article WHERE id = ?`, id)
 		if err != nil {
@@ -259,7 +325,7 @@ func (s *Server) handleTypingArticle(w http.ResponseWriter, r *http.Request, ses
 			writeError(w, http.StatusNotFound, "article_not_found", "Article not found.")
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "id": id})
+		writeJSON(w, http.StatusOK, okIDResponse{OK: true, ID: id})
 	default:
 		writeError(w, http.StatusMethodNotAllowed, "method_not_allowed", "Method not allowed.")
 	}
@@ -320,15 +386,12 @@ func (s *Server) handleTypingSessions(w http.ResponseWriter, r *http.Request, se
 		if !hasArticle {
 			title := "Free typing"
 			if mode == "article" {
-				// Students pick any article from the library in this mode.
+				// Students pick an article from the library in this mode.
 				title = "Free article"
 			}
 			article = typingArticleInfo{Title: title, Language: "en"}
 		}
-		var articleValue any
-		if hasArticle {
-			articleValue = article.ID
-		}
+		articleValue := sql.NullInt64{Int64: article.ID, Valid: hasArticle}
 		state, err := s.readClassroom(r.Context())
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "internal_error", "Could not start typing.")
@@ -367,7 +430,7 @@ func (s *Server) handleTypingSessions(w http.ResponseWriter, r *http.Request, se
 			writeError(w, http.StatusInternalServerError, "internal_error", "Could not start typing.")
 			return
 		}
-		s.publish(r.Context(), "typing.started", map[string]any{"sessionId": id, "classId": state.Class.ID, "title": article.Title})
+		s.publish(r.Context(), "typing.started", typingStartedEvent{SessionID: id, ClassID: state.Class.ID, Title: article.Title})
 		writeJSON(w, http.StatusOK, typingSessionInfo{
 			ID: id, ClassID: state.Class.ID, ArticleID: article.ID, Title: article.Title,
 			Mode: mode, DurationMinutes: req.DurationMinutes, Allowed: true, StartedAt: stamp, CreatedAt: stamp,
@@ -438,7 +501,7 @@ func (s *Server) handleTypingSessions(w http.ResponseWriter, r *http.Request, se
 		s.settleTypingSession(r.Context(), list[index].ID, list[index].StartedAt,
 			list[index].DurationMinutes, &list[index].EndedAt)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"sessions": list})
+	writeJSON(w, http.StatusOK, typingSessionsResponse{Sessions: list})
 }
 
 func (s *Server) handleTypingSessionAction(w http.ResponseWriter, r *http.Request, sess session) {
@@ -467,8 +530,8 @@ func (s *Server) handleTypingSessionAction(w http.ResponseWriter, r *http.Reques
 			writeError(w, http.StatusNotFound, "session_not_found", "Typing session not found.")
 			return
 		}
-		s.publish(r.Context(), "typing.updated", map[string]any{"sessionId": id, "allowed": req.Allowed})
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "allowed": req.Allowed})
+		s.publish(r.Context(), "typing.updated", typingUpdatedEvent{SessionID: id, Allowed: req.Allowed})
+		writeJSON(w, http.StatusOK, typingAllowResponse{OK: true, Allowed: req.Allowed})
 		return
 	}
 	if strings.HasSuffix(r.URL.Path, "/stop") {
@@ -483,8 +546,8 @@ func (s *Server) handleTypingSessionAction(w http.ResponseWriter, r *http.Reques
 			writeError(w, http.StatusNotFound, "session_not_found", "Typing session not found or already stopped.")
 			return
 		}
-		s.publish(r.Context(), "typing.ended", map[string]any{"sessionId": id})
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "endedAt": stamp})
+		s.publish(r.Context(), "typing.ended", typingEndedEvent{SessionID: id})
+		writeJSON(w, http.StatusOK, typingEndedResponse{OK: true, EndedAt: stamp})
 		return
 	}
 	writeError(w, http.StatusNotFound, "not_found", "Not found.")
@@ -553,7 +616,7 @@ func (s *Server) handleTypingResults(w http.ResponseWriter, r *http.Request, ses
 		writeError(w, http.StatusInternalServerError, "internal_error", "Could not load results.")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"results": list})
+	writeJSON(w, http.StatusOK, typingResultsResponse{Results: list})
 }
 
 func (s *Server) handleTypingCurrent(w http.ResponseWriter, r *http.Request, sess session) {
@@ -581,7 +644,7 @@ func (s *Server) handleTypingCurrent(w http.ResponseWriter, r *http.Request, ses
 		&item.DurationMinutes, &allowed, &item.StartedAt, &item.EndedAt, &item.CreatedAt,
 		&item.EnMin, &item.EnMax, &item.ZhMin, &item.ZhMax, &item.CharsPerLine)
 	if errors.Is(err, sql.ErrNoRows) {
-		writeJSON(w, http.StatusOK, map[string]any{"active": false})
+		writeJSON(w, http.StatusOK, typingInactiveResponse{Active: false})
 		return
 	}
 	if err != nil {
@@ -590,7 +653,7 @@ func (s *Server) handleTypingCurrent(w http.ResponseWriter, r *http.Request, ses
 	}
 	s.settleTypingSession(r.Context(), item.ID, item.StartedAt, item.DurationMinutes, &item.EndedAt)
 	if item.EndedAt != "" {
-		writeJSON(w, http.StatusOK, map[string]any{"active": false})
+		writeJSON(w, http.StatusOK, typingInactiveResponse{Active: false})
 		return
 	}
 	item.Allowed = allowed == 1
@@ -605,7 +668,7 @@ func (s *Server) handleTypingCurrent(w http.ResponseWriter, r *http.Request, ses
 	if err == nil {
 		hasResult = true
 	}
-	out := map[string]any{"active": true, "session": item, "article": article}
+	out := typingActiveResponse{Active: true, Session: item, Article: article}
 	if item.Mode != "fixed" {
 		rows, err := s.db.QueryContext(r.Context(),
 			`SELECT id, title, body, language, updated_at FROM typing_article ORDER BY id`)
@@ -618,11 +681,11 @@ func (s *Server) handleTypingCurrent(w http.ResponseWriter, r *http.Request, ses
 				}
 			}
 			rows.Close()
-			out["articles"] = list
+			out.Articles = &list
 		}
 	}
 	if hasResult {
-		out["result"] = result
+		out.Result = &result
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -772,16 +835,16 @@ func (s *Server) handleTypingResult(w http.ResponseWriter, r *http.Request, sess
 			`SELECT wpm, submitted_at FROM typing_result WHERE session_id = ? AND student_id = ?`,
 			req.SessionID, sess.StudentID).Scan(&existingWPM, &existingAt)
 		existingPassed := existingWPM >= float64(standardMin)
-		writeJSON(w, http.StatusOK, map[string]any{
-			"ok": true, "wpm": existingWPM, "submittedAt": existingAt, "passed": existingPassed,
-			"standardMin": standardMin, "standardMax": standardMax,
+		writeJSON(w, http.StatusOK, typingResultResponse{
+			OK: true, WPM: existingWPM, SubmittedAt: existingAt, Passed: existingPassed,
+			StandardMin: standardMin, StandardMax: standardMax,
 		})
 		return
 	}
-	s.publish(r.Context(), "typing.result", map[string]any{"sessionId": req.SessionID, "studentId": sess.StudentID, "wpm": wpm})
-	writeJSON(w, http.StatusOK, map[string]any{
-		"ok": true, "wpm": wpm, "submittedAt": stamp, "passed": passed,
-		"standardMin": standardMin, "standardMax": standardMax,
+	s.publish(r.Context(), "typing.result", typingResultEvent{SessionID: req.SessionID, StudentID: sess.StudentID, WPM: wpm})
+	writeJSON(w, http.StatusOK, typingResultResponse{
+		OK: true, WPM: wpm, SubmittedAt: stamp, Passed: passed,
+		StandardMin: standardMin, StandardMax: standardMax,
 	})
 }
 
@@ -812,7 +875,7 @@ func (s *Server) handleTypingConfig(w http.ResponseWriter, r *http.Request, sess
 	value := s.readStringSetting(r.Context(), typingConfigKey(state.Class.ID))
 	var config typingConfigRequest
 	if value == "" || json.Unmarshal([]byte(value), &config) != nil {
-		writeJSON(w, http.StatusOK, map[string]any{})
+		writeJSON(w, http.StatusOK, typingConfigEmptyResponse{})
 		return
 	}
 	writeJSON(w, http.StatusOK, config)

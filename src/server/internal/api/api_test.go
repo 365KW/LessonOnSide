@@ -82,7 +82,7 @@ func seedTestData(t *testing.T, database *sql.DB) {
 	}
 }
 
-func (c *client) do(method, path, token string, body any) (int, map[string]any) {
+func (c *client) do(method, path, token string, body interface{}) (int, jsonObj) {
 	c.t.Helper()
 	var reader io.Reader
 	if body != nil {
@@ -107,39 +107,34 @@ func (c *client) do(method, path, token string, body any) (int, map[string]any) 
 		c.t.Fatalf("%s %s: %v", method, path, err)
 	}
 	defer resp.Body.Close()
-	var payload map[string]any
+	var payload map[string]json.RawMessage
 	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil && err != io.EOF {
 		c.t.Fatalf("decode %s %s: %v", method, path, err)
 	}
-	return resp.StatusCode, payload
+	return resp.StatusCode, newJSONObj(c.t, payload)
 }
 
 func (c *client) loginTeacher() string {
 	c.t.Helper()
-	code, body := c.do("POST", "/api/auth/login", "", map[string]any{
-		"role": "teacher", "username": "teacher", "password": "los666",
-	})
+	code, body := c.do("POST", "/api/auth/login", "", request("role", "teacher", "username", "teacher", "password", "los666"))
 	if code != http.StatusOK {
 		c.t.Fatalf("teacher login = %d: %v", code, body)
 	}
-	token, _ := body["token"].(string)
+	token := body.str("token")
 	if token == "" {
 		c.t.Fatalf("teacher login returned no token: %v", body)
 	}
 	return token
 }
 
-func (c *client) studentLogin(class, name, password, hostname, fingerprint string, previous ...string) (int, map[string]any) {
+func (c *client) studentLogin(class, name, password, hostname, fingerprint string, previous ...string) (int, jsonObj) {
 	c.t.Helper()
-	return c.do("POST", "/api/auth/login", "", map[string]any{
-		"role": "student", "class": class, "name": name, "password": password,
-		"hostname": hostname, "fingerprint": fingerprint, "previous": previous,
-	})
+	return c.do("POST", "/api/auth/login", "", request("role", "student", "class", class, "name", name, "password", password, "hostname", hostname, "fingerprint", fingerprint, "previous", previous))
 }
 
 func (c *client) setHostname(teacher string, seat int, hostname string) {
 	c.t.Helper()
-	status, body := c.do("PUT", fmt.Sprintf("/api/machines/%d", seat), teacher, map[string]any{"hostname": hostname})
+	status, body := c.do("PUT", fmt.Sprintf("/api/machines/%d", seat), teacher, request("hostname", hostname))
 	if status != http.StatusOK {
 		c.t.Fatalf("set hostname seat %d = %d: %v", seat, status, body)
 	}
@@ -147,28 +142,23 @@ func (c *client) setHostname(teacher string, seat int, hostname string) {
 
 func (c *client) createCode(teacher string) string {
 	c.t.Helper()
-	code, body := c.do("POST", "/api/codes", teacher, map[string]any{
-		"ttlMinutes": 15,
-	})
+	code, body := c.do("POST", "/api/codes", teacher, request("ttlMinutes", 15))
 	if code != http.StatusOK {
 		c.t.Fatalf("create code = %d: %v", code, body)
 	}
-	value, _ := body["code"].(string)
+	value := body.str("code")
 	if value == "" {
 		c.t.Fatalf("create code returned no code: %v", body)
 	}
 	return value
 }
 
-func (c *client) register(code, name, password, hostname, fingerprint string) (int, map[string]any) {
+func (c *client) register(code, name, password, hostname, fingerprint string) (int, jsonObj) {
 	c.t.Helper()
-	return c.do("POST", "/api/auth/register", "", map[string]any{
-		"code": code, "name": name, "password": password,
-		"hostname": hostname, "fingerprint": fingerprint,
-	})
+	return c.do("POST", "/api/auth/register", "", request("code", code, "name", name, "password", password, "hostname", hostname, "fingerprint", fingerprint))
 }
 
-func (c *client) registerOK(teacher, name, password string, seat int) (string, map[string]any) {
+func (c *client) registerOK(teacher, name, password string, seat int) (string, jsonObj) {
 	c.t.Helper()
 	hostname := fmt.Sprintf("PC-%02d", seat)
 	fingerprint := fmt.Sprintf("fp-%02d", seat)
@@ -178,28 +168,18 @@ func (c *client) registerOK(teacher, name, password string, seat int) (string, m
 	if status != http.StatusOK {
 		c.t.Fatalf("register %s = %d: %v", name, status, body)
 	}
-	token, _ := body["token"].(string)
+	token := body.str("token")
 	if token == "" {
 		c.t.Fatalf("register %s returned no token: %v", name, body)
 	}
 	return token, body
 }
 
-func errorCode(body map[string]any) string {
-	errObj, ok := body["error"].(map[string]any)
-	if !ok {
+func errorCode(body jsonObj) string {
+	if !body.has("error") {
 		return ""
 	}
-	code, _ := errObj["code"].(string)
-	return code
-}
-
-func listLen(value any) int {
-	items, ok := value.([]any)
-	if !ok {
-		return 0
-	}
-	return len(items)
+	return body.obj("error").str("code")
 }
 
 func TestHealth(t *testing.T) {
@@ -208,15 +188,15 @@ func TestHealth(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("health = %d: %v", code, body)
 	}
-	if body["status"] != "ok" {
-		t.Fatalf("status = %v", body["status"])
+	if body.str("status") != "ok" {
+		t.Fatalf("status = %v", body.str("status"))
 	}
 
 	code, body = c.do("GET", "/api/status", "", nil)
 	if code != http.StatusOK {
 		t.Fatalf("status = %d: %v", code, body)
 	}
-	if body["class"].(map[string]any)["name"] != "Class 01" {
+	if body.obj("class").str("name") != "Class 01" {
 		t.Fatalf("public status = %v", body)
 	}
 }
@@ -229,30 +209,30 @@ func TestEmptyInitialDatabase(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("empty classroom = %d: %v", code, body)
 	}
-	if class := body["class"].(map[string]any); class["id"] != float64(0) {
+	if class := body.obj("class"); class.num("id") != float64(0) {
 		t.Fatalf("empty class = %v", class)
 	}
 
-	code, body = c.do("POST", "/api/classes", teacher, map[string]any{"name": "My Class"})
+	code, body = c.do("POST", "/api/classes", teacher, request("name", "My Class"))
 	if code != http.StatusOK {
 		t.Fatalf("create class = %d: %v", code, body)
 	}
 
-	code, body = c.do("PUT", "/api/classroom", teacher, map[string]any{"seatRows": 2, "seatColumns": 3})
-	if code != http.StatusOK || body["seatCount"] != float64(6) {
+	code, body = c.do("PUT", "/api/classroom", teacher, request("seatRows", 2, "seatColumns", 3))
+	if code != http.StatusOK || body.num("seatCount") != float64(6) {
 		t.Fatalf("seat layout = %d: %v", code, body)
 	}
-	if seats := body["seats"].([]any); len(seats) != 6 {
+	if seats := body.array("seats"); len(seats) != 6 {
 		t.Fatalf("seats = %d", len(seats))
 	}
 
-	code, body = c.do("PUT", "/api/machines/3", teacher, map[string]any{"hostname": "PC-03"})
+	code, body = c.do("PUT", "/api/machines/3", teacher, request("hostname", "PC-03"))
 	if code != http.StatusOK {
 		t.Fatalf("set hostname = %d: %v", code, body)
 	}
 	code, body = c.do("GET", "/api/machines", teacher, nil)
-	if code != http.StatusOK || listLen(body["machines"]) != 6 {
-		t.Fatalf("machines = %d: %v", code, body["machines"])
+	if code != http.StatusOK || body.arrayLen("machines") != 6 {
+		t.Fatalf("machines = %d: %v", code, body.value("machines"))
 	}
 }
 
@@ -266,8 +246,8 @@ func TestRegistrationCodes(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("register = %d: %v", status, body)
 	}
-	user := body["user"].(map[string]any)
-	if user["name"] != "New Student" || user["seat"] != float64(10) || user["machine"] != "Machine 10" {
+	user := body.obj("user")
+	if user.str("name") != "New Student" || user.num("seat") != float64(10) || user.str("machine") != "Machine 10" {
 		t.Fatalf("registered user = %v", user)
 	}
 
@@ -275,18 +255,18 @@ func TestRegistrationCodes(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("list students = %d: %v", status, body)
 	}
-	roster := body["students"].([]any)
+	roster := body.objects("students")
 	if len(roster) != 1 {
 		t.Fatalf("student roster = %v", roster)
 	}
-	firstStudent := roster[0].(map[string]any)
-	studentID := int64(firstStudent["id"].(float64))
-	status, body = c.do("PUT", fmt.Sprintf("/api/students/%d", studentID), teacher, map[string]any{"name": "Reviewed Student"})
+	firstStudent := roster[0]
+	studentID := firstStudent.integer("id")
+	status, body = c.do("PUT", fmt.Sprintf("/api/students/%d", studentID), teacher, request("name", "Reviewed Student"))
 	if status != http.StatusOK {
 		t.Fatalf("rename student = %d: %v", status, body)
 	}
 	status, body = c.do("GET", "/api/students", teacher, nil)
-	if roster := body["students"].([]any); roster[0].(map[string]any)["name"] != "Reviewed Student" {
+	if roster := body.objects("students"); roster[0].str("name") != "Reviewed Student" {
 		t.Fatalf("renamed roster = %v", roster)
 	}
 
@@ -317,7 +297,7 @@ func TestRegistrationCodes(t *testing.T) {
 	}
 
 	c.setHostname(teacher, 12, "PC-12")
-	status, body = c.do("PUT", "/api/machines/10", teacher, map[string]any{"hostname": "PC-12"})
+	status, body = c.do("PUT", "/api/machines/10", teacher, request("hostname", "PC-12"))
 	if status != http.StatusConflict || errorCode(body) != "hostname_taken" {
 		t.Fatalf("duplicate hostname = %d / %s", status, errorCode(body))
 	}
@@ -327,12 +307,12 @@ func TestRegistrationCodes(t *testing.T) {
 		t.Fatalf("invalid code = %d / %s", status, errorCode(body))
 	}
 
-	status, body = c.do("POST", "/api/codes", teacher, map[string]any{"ttlMinutes": 5})
+	status, body = c.do("POST", "/api/codes", teacher, request("ttlMinutes", 5))
 	if status != http.StatusOK {
 		t.Fatalf("create revocable code = %d: %v", status, body)
 	}
-	revokedID := int64(body["id"].(float64))
-	revokedCode := body["code"].(string)
+	revokedID := body.integer("id")
+	revokedCode := body.str("code")
 	status, body = c.do("POST", fmt.Sprintf("/api/codes/%d/revoke", revokedID), teacher, nil)
 	if status != http.StatusOK {
 		t.Fatalf("revoke code = %d: %v", status, body)
@@ -377,7 +357,7 @@ func TestRegistrationCodes(t *testing.T) {
 	}
 
 	// A code belongs to the class that was current when it was created.
-	if code, body := c.do("PUT", "/api/classroom", teacher, map[string]any{"className": "Class 02"}); code != http.StatusOK {
+	if code, body := c.do("PUT", "/api/classroom", teacher, request("className", "Class 02")); code != http.StatusOK {
 		t.Fatalf("switch class = %d: %v", code, body)
 	}
 	c.setHostname(teacher, 14, "PC-14")
@@ -396,15 +376,15 @@ func TestClassroomLoginFlow(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("classroom = %d: %v", code, body)
 	}
-	class := body["class"].(map[string]any)
-	if class["name"] != "Class 01" {
-		t.Fatalf("default class = %v", class["name"])
+	class := body.obj("class")
+	if class.str("name") != "Class 01" {
+		t.Fatalf("default class = %v", class.str("name"))
 	}
-	seats := body["seats"].([]any)
+	seats := body.objects("seats")
 	if len(seats) != 60 {
 		t.Fatalf("seats = %d", len(seats))
 	}
-	if hostname, ok := seats[0].(map[string]any)["hostname"]; ok && hostname != "" {
+	if hostname := seats[0]; hostname.has("hostname") && hostname.str("hostname") != "" {
 		t.Fatalf("machine roster should start empty")
 	}
 
@@ -412,11 +392,11 @@ func TestClassroomLoginFlow(t *testing.T) {
 	// registered twice.
 	studentToken, _ := c.registerOK(teacher, "Student 01", "demo1234", 1)
 	_, body = c.do("GET", "/api/classroom", teacher, nil)
-	firstClass := body["classes"].([]any)[0].(map[string]any)
-	if _, ok := firstClass["seatCount"]; ok {
+	firstClass := body.objects("classes")[0]
+	if firstClass.has("seatCount") {
 		t.Fatalf("class must not include seatCount: %v", firstClass)
 	}
-	if rosterMap := firstClass["students"].(map[string]any); len(rosterMap) != 1 {
+	if rosterMap := firstClass.obj("students"); rosterMap.fieldCount() != 1 {
 		t.Fatalf("class students = %v", rosterMap)
 	}
 	if code, _ := c.do("POST", "/api/auth/logout", studentToken, nil); code != http.StatusOK {
@@ -455,15 +435,12 @@ func TestClassroomLoginFlow(t *testing.T) {
 		t.Fatalf("login from another machine = %d / %s", code, errorCode(body))
 	}
 	_, snap := c.do("GET", "/api/classroom", teacher, nil)
-	dynamicPresence := snap["presence"].([]any)
-	if len(dynamicPresence) != 1 || dynamicPresence[0].(map[string]any)["seat"] != float64(2) {
-		t.Fatalf("presence should follow the machine seat: %v", snap["presence"])
+	dynamicPresence := snap.objects("presence")
+	if len(dynamicPresence) != 1 || dynamicPresence[0].num("seat") != float64(2) {
+		t.Fatalf("presence should follow the machine seat: %v", snap.value("presence"))
 	}
 
-	code, body = c.do("POST", "/api/auth/login", "", map[string]any{
-		"role": "student", "class": "Class 01", "name": "Student 01", "password": "demo1234", "seat": 5,
-		"hostname": "PC-01", "fingerprint": "fp-01",
-	})
+	code, body = c.do("POST", "/api/auth/login", "", request("role", "student", "class", "Class 01", "name", "Student 01", "password", "demo1234", "seat", 5, "hostname", "PC-01", "fingerprint", "fp-01"))
 	if code != http.StatusOK {
 		t.Fatalf("login with stale seat = %d / %s", code, errorCode(body))
 	}
@@ -472,41 +449,47 @@ func TestClassroomLoginFlow(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("student login = %d: %v", code, body)
 	}
-	studentToken, _ = body["token"].(string)
-	user := body["user"].(map[string]any)
-	if user["seat"] != float64(1) || user["machine"] != "Machine 01" {
+	studentToken = body.str("token")
+	user := body.obj("user")
+	if user.num("seat") != float64(1) || user.str("machine") != "Machine 01" {
 		t.Fatalf("student echo = %v", user)
 	}
-	if user["className"] != "Class 01" || user["loginTime"] == "" {
+	if user.str("className") != "Class 01" || user.str("loginTime") == "" {
 		t.Fatalf("student echo missing class/time: %v", user)
 	}
 
 	code, body = c.do("GET", "/api/classroom", teacher, nil)
-	presence := body["presence"].([]any)
+	presence := body.objects("presence")
 	if code != http.StatusOK || len(presence) != 1 {
 		t.Fatalf("presence = %d: %v", code, body)
 	}
-	first := presence[0].(map[string]any)
-	for key, want := range map[string]any{
-		"studentName": "Student 01",
-		"seat":        float64(1),
-		"machine":     "Machine 01",
-		"occupiedBy":  "Student 01",
-	} {
-		if first[key] != want {
-			t.Fatalf("presence.%s = %v, want %v", key, first[key], want)
+	first := presence[0]
+	checks := []struct {
+		key  string
+		want string
+	}{
+		{"studentName", "Student 01"},
+		{"machine", "Machine 01"},
+		{"occupiedBy", "Student 01"},
+	}
+	for _, check := range checks {
+		if got := first.str(check.key); got != check.want {
+			t.Fatalf("presence.%s = %v, want %v", check.key, got, check.want)
 		}
+	}
+	if got := first.integer("seat"); got != 1 {
+		t.Fatalf("presence.seat = %v, want 1", got)
 	}
 
 	code, body = c.do("GET", "/api/classroom", studentToken, nil)
 	if code != http.StatusOK {
 		t.Fatalf("student classroom = %d: %v", code, body)
 	}
-	self := body["self"].(map[string]any)
-	if self["machine"] != "Machine 01" || self["signedIn"] != true {
+	self := body.obj("self")
+	if self.str("machine") != "Machine 01" || self.boolean("signedIn") != true {
 		t.Fatalf("student self = %v", self)
 	}
-	if _, hasPresence := body["presence"]; hasPresence {
+	if body.has("presence") {
 		t.Fatalf("student must not receive the class presence list")
 	}
 
@@ -515,22 +498,20 @@ func TestClassroomLoginFlow(t *testing.T) {
 		t.Fatalf("logout = %d", code)
 	}
 	_, body = c.do("GET", "/api/classroom", teacher, nil)
-	if listLen(body["presence"]) != 0 {
+	if body.has("presence") && body.arrayLen("presence") != 0 {
 		t.Fatalf("presence should be empty after logout")
 	}
 
 	// Switching class reloads the roster.
-	code, body = c.do("PUT", "/api/classroom", teacher, map[string]any{
-		"className": "Class 02", "lessonTopic": "Typing",
-	})
+	code, body = c.do("PUT", "/api/classroom", teacher, request("className", "Class 02", "lessonTopic", "Typing"))
 	if code != http.StatusOK {
 		t.Fatalf("switch class = %d: %v", code, body)
 	}
-	if body["class"].(map[string]any)["name"] != "Class 02" {
+	if body.obj("class").str("name") != "Class 02" {
 		t.Fatalf("class switch result = %v", body)
 	}
-	if body["lessonTopic"] != "Typing" {
-		t.Fatalf("topic = %v", body["lessonTopic"])
+	if body.str("lessonTopic") != "Typing" {
+		t.Fatalf("topic = %v", body.str("lessonTopic"))
 	}
 
 	// The old class token no longer works after a class switch.
@@ -550,7 +531,7 @@ func TestClassroomLoginFlow(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("class 02 login = %d: %v", code, body)
 	}
-	rotatedToken, _ := body["token"].(string)
+	rotatedToken := body.str("token")
 
 	// Signing in again rotates the token; the old one stops working.
 	code, _ = c.studentLogin("Class 02", "Student 01", "demo1234", "PC-05", "fp-05")
@@ -573,85 +554,81 @@ func TestCreateClass(t *testing.T) {
 	c := newClient(t)
 	teacher := c.loginTeacher()
 
-	code, body := c.do("POST", "/api/classes", teacher, map[string]any{
-		"name": "Class 03", "grade": "Grade 7", "room": "Lab 2",
-	})
+	code, body := c.do("POST", "/api/classes", teacher, request("name", "Class 03", "grade", "Grade 7", "room", "Lab 2"))
 	if code != http.StatusOK {
 		t.Fatalf("create class = %d: %v", code, body)
 	}
-	if body["name"] != "Class 03" || body["room"] != "Lab 2" {
+	if body.str("name") != "Class 03" || body.str("room") != "Lab 2" {
 		t.Fatalf("created class = %v", body)
 	}
 
-	code, body = c.do("POST", "/api/classes", teacher, map[string]any{"name": "class 03"})
+	code, body = c.do("POST", "/api/classes", teacher, request("name", "class 03"))
 	if code != http.StatusConflict || errorCode(body) != "class_exists" {
 		t.Fatalf("duplicate class = %d / %s", code, errorCode(body))
 	}
 
-	code, body = c.do("POST", "/api/classes", teacher, map[string]any{"name": ""})
+	code, body = c.do("POST", "/api/classes", teacher, request("name", ""))
 	if code != http.StatusBadRequest || errorCode(body) != "invalid_name" {
 		t.Fatalf("empty class name = %d / %s", code, errorCode(body))
 	}
 
 	code, body = c.do("GET", "/api/classroom", teacher, nil)
-	if code != http.StatusOK || listLen(body["classes"]) != 3 {
-		t.Fatalf("classes = %d: %v", code, body["classes"])
+	if code != http.StatusOK || body.arrayLen("classes") != 3 {
+		t.Fatalf("classes = %d: %v", code, body.value("classes"))
 	}
-	if body["seatCount"] != float64(60) {
-		t.Fatalf("default seat count = %v", body["seatCount"])
+	if body.num("seatCount") != float64(60) {
+		t.Fatalf("default seat count = %v", body.num("seatCount"))
 	}
 
-	code, body = c.do("PUT", "/api/classroom", teacher, map[string]any{"seatRows": 4, "seatColumns": 10})
-	if code != http.StatusOK || body["seatCount"] != float64(40) {
+	code, body = c.do("PUT", "/api/classroom", teacher, request("seatRows", 4, "seatColumns", 10))
+	if code != http.StatusOK || body.num("seatCount") != float64(40) {
 		t.Fatalf("seat layout = %d: %v", code, body)
 	}
-	if seats := body["seats"].([]any); len(seats) != 40 {
+	if seats := body.array("seats"); len(seats) != 40 {
 		t.Fatalf("seats after update = %d", len(seats))
 	}
-	code, body = c.do("PUT", "/api/classroom", teacher, map[string]any{"seatRows": 7, "seatColumns": 10})
+	code, body = c.do("PUT", "/api/classroom", teacher, request("seatRows", 7, "seatColumns", 10))
 	if code != http.StatusBadRequest || errorCode(body) != "invalid_seat_layout" {
 		t.Fatalf("too many seats = %d / %s", code, errorCode(body))
 	}
-	code, body = c.do("PUT", "/api/classroom", teacher, map[string]any{"seatRows": 31})
+	code, body = c.do("PUT", "/api/classroom", teacher, request("seatRows", 31))
 	if code != http.StatusBadRequest || errorCode(body) != "invalid_seat_rows" {
 		t.Fatalf("bad seat rows = %d / %s", code, errorCode(body))
 	}
-	code, body = c.do("PUT", "/api/classroom", teacher, map[string]any{"seatRows": 6, "seatColumns": 10})
-	if code != http.StatusOK || body["seatCount"] != float64(60) {
+	code, body = c.do("PUT", "/api/classroom", teacher, request("seatRows", 6, "seatColumns", 10))
+	if code != http.StatusOK || body.num("seatCount") != float64(60) {
 		t.Fatalf("restore seat layout = %d: %v", code, body)
 	}
 
-	code, body = c.do("PUT", "/api/classes/3", teacher, map[string]any{
-		"name": "Class 03B", "grade": "Grade 8", "room": "Lab 3",
-	})
+	code, body = c.do("PUT", "/api/classes/3", teacher, request("name", "Class 03B", "grade", "Grade 8", "room", "Lab 3"))
 	if code != http.StatusOK {
 		t.Fatalf("update class = %d: %v", code, body)
 	}
-	if body["name"] != "Class 03B" || body["room"] != "Lab 3" || body["grade"] != "Grade 8" {
+	if body.str("name") != "Class 03B" || body.str("room") != "Lab 3" || body.str("grade") != "Grade 8" {
 		t.Fatalf("updated class = %v", body)
 	}
 
-	code, body = c.do("PUT", "/api/classes/3", teacher, map[string]any{"name": "Class 02"})
+	code, body = c.do("PUT", "/api/classes/3", teacher, request("name", "Class 02"))
 	if code != http.StatusConflict || errorCode(body) != "class_exists" {
 		t.Fatalf("duplicate class name = %d / %s", code, errorCode(body))
 	}
 
-	code, body = c.do("PUT", "/api/classes/3", teacher, map[string]any{"name": ""})
+	code, body = c.do("PUT", "/api/classes/3", teacher, request("name", ""))
 	if code != http.StatusBadRequest || errorCode(body) != "invalid_name" {
 		t.Fatalf("empty class name = %d / %s", code, errorCode(body))
 	}
 
-	code, body = c.do("PUT", "/api/classes/99", teacher, map[string]any{"name": "Missing"})
+	code, body = c.do("PUT", "/api/classes/99", teacher, request("name", "Missing"))
 	if code != http.StatusNotFound || errorCode(body) != "class_not_found" {
 		t.Fatalf("missing class = %d / %s", code, errorCode(body))
 	}
 
 	code, body = c.do("GET", "/api/machines", teacher, nil)
-	if code != http.StatusOK || listLen(body["machines"]) != 60 {
-		t.Fatalf("machines = %d: %v", code, body["machines"])
+	if code != http.StatusOK || body.arrayLen("machines") != 60 {
+		t.Fatalf("machines = %d: %v", code, body.value("machines"))
 	}
 
-	code, body = c.do("POST", "/api/classes", "", map[string]any{"name": "Class 05"})
+	code, body = c.do("POST", "/api/classes", "", request("name", "Class 05"))
 	if code != http.StatusUnauthorized {
 		t.Fatalf("anonymous create class = %d: %v", code, body)
 	}
@@ -666,81 +643,67 @@ func TestGuideFlow(t *testing.T) {
 		{"kind":"fill","prompt":"Plants use ___ to make food.","answer":"photosynthesis"},
 		{"kind":"choice","prompt":"Pick one","options":["Wrong","Right"],"correct":1}
 	]`
-	code, body := c.do("POST", "/api/guides", teacher, map[string]any{
-		"title": "Guide 01", "blocks": json.RawMessage(blocks),
-	})
+	code, body := c.do("POST", "/api/guides", teacher, request("title", "Guide 01", "blocks", json.RawMessage(blocks)))
 	if code != http.StatusOK {
 		t.Fatalf("create guide = %d: %v", code, body)
 	}
-	guideID := int64(body["id"].(float64))
+	guideID := body.integer("id")
 
-	code, body = c.do("POST", "/api/guides", teacher, map[string]any{
-		"title": "Bad", "blocks": json.RawMessage(`[{"kind":"nope"}]`),
-	})
+	code, body = c.do("POST", "/api/guides", teacher, request("title", "Bad", "blocks", json.RawMessage(`[{"kind":"nope"}]`)))
 	if code != http.StatusBadRequest || errorCode(body) != "invalid_blocks" {
 		t.Fatalf("invalid blocks = %d / %s", code, errorCode(body))
 	}
 
-	code, body = c.do("POST", fmt.Sprintf("/api/guides/%d/publish", guideID), teacher, map[string]any{})
+	code, body = c.do("POST", fmt.Sprintf("/api/guides/%d/publish", guideID), teacher, request())
 	if code != http.StatusOK {
 		t.Fatalf("publish guide = %d: %v", code, body)
 	}
 
-	code, body = c.do("PUT", fmt.Sprintf("/api/guides/%d", guideID), teacher, map[string]any{
-		"title": "Guide 01 edited", "blocks": json.RawMessage(blocks),
-	})
+	code, body = c.do("PUT", fmt.Sprintf("/api/guides/%d", guideID), teacher, request("title", "Guide 01 edited", "blocks", json.RawMessage(blocks)))
 	if code != http.StatusConflict || errorCode(body) != "guide_locked" {
 		t.Fatalf("edit archived = %d / %s", code, errorCode(body))
 	}
 
 	code, body = c.do("POST", fmt.Sprintf("/api/guides/%d/clone", guideID), teacher, nil)
-	if code != http.StatusOK || body["status"] != "draft" {
+	if code != http.StatusOK || body.str("status") != "draft" {
 		t.Fatalf("clone guide = %d: %v", code, body)
 	}
 
 	studentToken, _ := c.registerOK(teacher, "Guide Student", "demo1234", 3)
 
 	code, body = c.do("GET", "/api/guides", studentToken, nil)
-	if code != http.StatusOK || listLen(body["guides"]) != 1 {
+	if code != http.StatusOK || body.arrayLen("guides") != 1 {
 		t.Fatalf("student guides = %d: %v", code, body)
 	}
-	assignmentID := int64(body["guides"].([]any)[0].(map[string]any)["id"].(float64))
+	assignmentID := body.objects("guides")[0].integer("id")
 
 	code, body = c.do("GET", fmt.Sprintf("/api/guides/assignments/%d", assignmentID), studentToken, nil)
 	if code != http.StatusOK {
 		t.Fatalf("assignment detail = %d: %v", code, body)
 	}
-	firstBlock := body["blocks"].([]any)[1].(map[string]any)
-	if _, ok := firstBlock["answer"]; ok {
+	firstBlock := body.objects("blocks")[1]
+	if firstBlock.has("answer") {
 		t.Fatalf("answer leaked to student: %v", firstBlock)
 	}
-	choiceBlock := body["blocks"].([]any)[2].(map[string]any)
-	if _, ok := choiceBlock["correct"]; ok {
+	choiceBlock := body.objects("blocks")[2]
+	if choiceBlock.has("correct") {
 		t.Fatalf("correct leaked to student: %v", choiceBlock)
 	}
 
-	code, body = c.do("POST", fmt.Sprintf("/api/guides/assignments/%d/answer", assignmentID), studentToken, map[string]any{
-		"blockIndex": 0, "answer": "ok",
-	})
-	if code != http.StatusOK || body["correct"] != true || body["blockIndex"] != float64(1) {
+	code, body = c.do("POST", fmt.Sprintf("/api/guides/assignments/%d/answer", assignmentID), studentToken, request("blockIndex", 0, "answer", "ok"))
+	if code != http.StatusOK || body.boolean("correct") != true || body.num("blockIndex") != float64(1) {
 		t.Fatalf("answer text = %d: %v", code, body)
 	}
-	code, body = c.do("POST", fmt.Sprintf("/api/guides/assignments/%d/answer", assignmentID), studentToken, map[string]any{
-		"blockIndex": 1, "answer": "wrong",
-	})
-	if code != http.StatusOK || body["correct"] != false || body["blockIndex"] != float64(1) {
+	code, body = c.do("POST", fmt.Sprintf("/api/guides/assignments/%d/answer", assignmentID), studentToken, request("blockIndex", 1, "answer", "wrong"))
+	if code != http.StatusOK || body.boolean("correct") != false || body.num("blockIndex") != float64(1) {
 		t.Fatalf("answer wrong = %d: %v", code, body)
 	}
-	code, body = c.do("POST", fmt.Sprintf("/api/guides/assignments/%d/answer", assignmentID), studentToken, map[string]any{
-		"blockIndex": 1, "answer": "photosynthesis",
-	})
-	if code != http.StatusOK || body["correct"] != true || body["blockIndex"] != float64(2) {
+	code, body = c.do("POST", fmt.Sprintf("/api/guides/assignments/%d/answer", assignmentID), studentToken, request("blockIndex", 1, "answer", "photosynthesis"))
+	if code != http.StatusOK || body.boolean("correct") != true || body.num("blockIndex") != float64(2) {
 		t.Fatalf("answer fill = %d: %v", code, body)
 	}
-	code, body = c.do("POST", fmt.Sprintf("/api/guides/assignments/%d/answer", assignmentID), studentToken, map[string]any{
-		"blockIndex": 2, "answer": 1,
-	})
-	if code != http.StatusOK || body["correct"] != true || body["completed"] != true {
+	code, body = c.do("POST", fmt.Sprintf("/api/guides/assignments/%d/answer", assignmentID), studentToken, request("blockIndex", 2, "answer", 1))
+	if code != http.StatusOK || body.boolean("correct") != true || body.boolean("completed") != true {
 		t.Fatalf("answer choice = %d: %v", code, body)
 	}
 
@@ -749,8 +712,8 @@ func TestGuideFlow(t *testing.T) {
 		t.Fatalf("submit guide = %d: %v", code, body)
 	}
 	code, body = c.do("GET", "/api/guides", studentToken, nil)
-	item := body["guides"].([]any)[0].(map[string]any)
-	if item["completed"] != true || item["submittedAt"] == "" {
+	item := body.objects("guides")[0]
+	if item.boolean("completed") != true || item.str("submittedAt") == "" {
 		t.Fatalf("submitted guide = %v", item)
 	}
 
@@ -760,10 +723,10 @@ func TestGuideFlow(t *testing.T) {
 	}
 
 	code, body = c.do("GET", fmt.Sprintf("/api/guides/results/%d", guideID), teacher, nil)
-	if code != http.StatusOK || listLen(body["results"]) != 1 {
+	if code != http.StatusOK || body.arrayLen("results") != 1 {
 		t.Fatalf("guide results = %d: %v", code, body)
 	}
-	if row := body["results"].([]any)[0].(map[string]any); row["submittedAt"] == "" || row["completed"] != true {
+	if row := body.objects("results")[0]; row.str("submittedAt") == "" || row.boolean("completed") != true {
 		t.Fatalf("guide result row = %v", row)
 	}
 	if code, _ := c.do("GET", fmt.Sprintf("/api/guides/results/%d", guideID), studentToken, nil); code != http.StatusForbidden {
@@ -781,22 +744,18 @@ func TestQuizFlow(t *testing.T) {
 		{"kind":"fill","title":"Digits","pattern":"^[0-9]{3}$"},
 		{"kind":"judge","title":"True?","correct":true}
 	]`
-	code, body := c.do("POST", "/api/quizzes", teacher, map[string]any{
-		"title": "Quiz 01", "modules": json.RawMessage(modules),
-	})
+	code, body := c.do("POST", "/api/quizzes", teacher, request("title", "Quiz 01", "modules", json.RawMessage(modules)))
 	if code != http.StatusOK {
 		t.Fatalf("create quiz = %d: %v", code, body)
 	}
-	quizID := int64(body["id"].(float64))
+	quizID := body.integer("id")
 
-	code, body = c.do("POST", "/api/quizzes", teacher, map[string]any{
-		"title": "Bad", "modules": json.RawMessage(`[{"kind":"fill","pattern":"["}]`),
-	})
+	code, body = c.do("POST", "/api/quizzes", teacher, request("title", "Bad", "modules", json.RawMessage(`[{"kind":"fill","pattern":"["}]`)))
 	if code != http.StatusBadRequest || errorCode(body) != "invalid_modules" {
 		t.Fatalf("invalid modules = %d / %s", code, errorCode(body))
 	}
 
-	code, body = c.do("POST", fmt.Sprintf("/api/quizzes/%d/publish", quizID), teacher, map[string]any{})
+	code, body = c.do("POST", fmt.Sprintf("/api/quizzes/%d/publish", quizID), teacher, request())
 	if code != http.StatusOK {
 		t.Fatalf("publish quiz = %d: %v", code, body)
 	}
@@ -804,59 +763,59 @@ func TestQuizFlow(t *testing.T) {
 	studentToken, _ := c.registerOK(teacher, "Quiz Student", "demo1234", 4)
 
 	code, body = c.do("GET", "/api/quizzes", studentToken, nil)
-	if code != http.StatusOK || listLen(body["quizzes"]) != 1 {
+	if code != http.StatusOK || body.arrayLen("quizzes") != 1 {
 		t.Fatalf("student quizzes = %d: %v", code, body)
 	}
-	assignmentID := int64(body["quizzes"].([]any)[0].(map[string]any)["id"].(float64))
+	assignmentID := body.objects("quizzes")[0].integer("id")
 
 	code, body = c.do("GET", fmt.Sprintf("/api/quizzes/assignments/%d", assignmentID), studentToken, nil)
 	if code != http.StatusOK {
 		t.Fatalf("quiz detail = %d: %v", code, body)
 	}
-	fill := body["modules"].([]any)[1].(map[string]any)
-	if _, ok := fill["answer"]; ok {
+	fill := body.objects("modules")[1]
+	if fill.has("answer") {
 		t.Fatalf("answer leaked: %v", fill)
 	}
-	regexFill := body["modules"].([]any)[2].(map[string]any)
-	if _, ok := regexFill["pattern"]; ok {
+	regexFill := body.objects("modules")[2]
+	if regexFill.has("pattern") {
 		t.Fatalf("pattern leaked: %v", regexFill)
 	}
 
 	code, body = c.do("POST", fmt.Sprintf("/api/quizzes/assignments/%d/progress", assignmentID), studentToken,
-		map[string]any{"answers": "not-an-object"})
+		request("answers", "not-an-object"))
 	if code != http.StatusBadRequest || errorCode(body) != "invalid_answers" {
 		t.Fatalf("invalid answers = %d / %s", code, errorCode(body))
 	}
 
-	answers := map[string]any{"0": 1, "1": "HELLO", "2": "123", "3": false}
+	answers := request("0", 1, "1", "HELLO", "2", "123", "3", false)
 	code, body = c.do("POST", fmt.Sprintf("/api/quizzes/assignments/%d/progress", assignmentID), studentToken,
-		map[string]any{"answers": answers})
+		request("answers", answers))
 	if code != http.StatusOK {
 		t.Fatalf("save answers = %d: %v", code, body)
 	}
 
 	code, body = c.do("POST", fmt.Sprintf("/api/quizzes/assignments/%d/submit", assignmentID), studentToken, nil)
-	if code != http.StatusOK || body["score"] != float64(75) || body["correct"] != float64(3) {
+	if code != http.StatusOK || body.num("score") != float64(75) || body.num("correct") != float64(3) {
 		t.Fatalf("submit quiz = %d: %v", code, body)
 	}
 
 	code, body = c.do("GET", "/api/quizzes", studentToken, nil)
-	item := body["quizzes"].([]any)[0].(map[string]any)
-	if item["score"] != float64(75) || item["submittedAt"] == "" {
+	item := body.objects("quizzes")[0]
+	if item.num("score") != float64(75) || item.str("submittedAt") == "" {
 		t.Fatalf("submitted quiz = %v", item)
 	}
 
 	code, body = c.do("POST", fmt.Sprintf("/api/quizzes/assignments/%d/progress", assignmentID), studentToken,
-		map[string]any{"answers": map[string]any{"0": 0}})
+		request("answers", request("0", 0)))
 	if code != http.StatusConflict || errorCode(body) != "quiz_submitted" {
 		t.Fatalf("progress after submit = %d / %s", code, errorCode(body))
 	}
 
 	code, body = c.do("GET", fmt.Sprintf("/api/quizzes/results/%d", quizID), teacher, nil)
-	if code != http.StatusOK || listLen(body["results"]) != 1 {
+	if code != http.StatusOK || body.arrayLen("results") != 1 {
 		t.Fatalf("quiz results = %d: %v", code, body)
 	}
-	if row := body["results"].([]any)[0].(map[string]any); row["score"] != float64(75) || row["submittedAt"] == "" {
+	if row := body.objects("results")[0]; row.num("score") != float64(75) || row.str("submittedAt") == "" {
 		t.Fatalf("quiz result row = %v", row)
 	}
 	if code, _ := c.do("GET", fmt.Sprintf("/api/quizzes/results/%d", quizID), studentToken, nil); code != http.StatusForbidden {
@@ -868,92 +827,80 @@ func TestTypingFlow(t *testing.T) {
 	c := newClient(t)
 	teacher := c.loginTeacher()
 
-	code, body := c.do("POST", "/api/typing/articles", teacher, map[string]any{
-		"title": "Article 01", "body": "hello world", "language": "en",
-	})
+	code, body := c.do("POST", "/api/typing/articles", teacher, request("title", "Article 01", "body", "hello world", "language", "en"))
 	if code != http.StatusOK {
 		t.Fatalf("create article = %d: %v", code, body)
 	}
-	articleID := int64(body["id"].(float64))
+	articleID := body.integer("id")
 
-	code, body = c.do("POST", "/api/typing/sessions", teacher, map[string]any{
-		"articleId": articleID, "mode": "fixed", "durationMinutes": 5,
-	})
+	code, body = c.do("POST", "/api/typing/sessions", teacher, request("articleId", articleID, "mode", "fixed", "durationMinutes", 5))
 	if code != http.StatusOK {
 		t.Fatalf("start typing = %d: %v", code, body)
 	}
-	sessionID := int64(body["id"].(float64))
+	sessionID := body.integer("id")
 
 	studentToken, _ := c.registerOK(teacher, "Typing Student", "demo1234", 6)
 	code, body = c.do("GET", "/api/typing/articles", studentToken, nil)
-	if code != http.StatusOK || listLen(body["articles"]) != 1 {
+	if code != http.StatusOK || body.arrayLen("articles") != 1 {
 		t.Fatalf("student articles = %d: %v", code, body)
 	}
 	code, body = c.do("GET", "/api/typing", studentToken, nil)
-	if code != http.StatusOK || body["active"] != true {
+	if code != http.StatusOK || body.boolean("active") != true {
 		t.Fatalf("current typing = %d: %v", code, body)
 	}
-	if body["article"].(map[string]any)["title"] != "Article 01" {
-		t.Fatalf("typing article = %v", body["article"])
+	if body.obj("article").str("title") != "Article 01" {
+		t.Fatalf("typing article = %v", body.value("article"))
 	}
 
-	code, body = c.do("POST", "/api/typing/results", studentToken, map[string]any{
-		"sessionId": sessionID, "text": "hello world",
-	})
-	firstWPM, _ := body["wpm"].(float64)
+	code, body = c.do("POST", "/api/typing/results", studentToken, request("sessionId", sessionID, "text", "hello world"))
+	firstWPM := body.num("wpm")
 	if code != http.StatusOK || firstWPM <= 0 {
 		t.Fatalf("save result = %d: %v", code, body)
 	}
-	code, body = c.do("POST", "/api/typing/results", studentToken, map[string]any{
-		"sessionId": sessionID, "text": "hello world", "correct": 999,
-	})
+	code, body = c.do("POST", "/api/typing/results", studentToken, request("sessionId", sessionID, "text", "hello world", "correct", 999))
 	if code != http.StatusBadRequest || errorCode(body) != "invalid_json" {
 		t.Fatalf("client-reported score was accepted = %d / %s", code, errorCode(body))
 	}
 
 	code, body = c.do("GET", fmt.Sprintf("/api/typing/sessions/%d/results", sessionID), teacher, nil)
-	results := body["results"].([]any)
-	if code != http.StatusOK || len(results) != 1 || results[0].(map[string]any)["correct"] != float64(11) {
+	results := body.objects("results")
+	if code != http.StatusOK || len(results) != 1 || results[0].num("correct") != float64(11) {
 		t.Fatalf("typing results = %d: %v", code, body)
 	}
-	if results[0].(map[string]any)["elapsedMs"].(float64) < 1000 {
+	if results[0].num("elapsedMs") < 1000 {
 		t.Fatalf("elapsed time was not measured on the server: %v", results[0])
 	}
 
-	code, body = c.do("POST", "/api/typing/results", studentToken, map[string]any{
-		"sessionId": sessionID, "text": "hello world",
-	})
-	if code != http.StatusOK || body["wpm"] != firstWPM {
+	code, body = c.do("POST", "/api/typing/results", studentToken, request("sessionId", sessionID, "text", "hello world"))
+	if code != http.StatusOK || body.num("wpm") != firstWPM {
 		t.Fatalf("resubmitted result overwrote the first one = %d: %v", code, body)
 	}
 
 	// A student who never submits must still appear in the records.
 	c.registerOK(teacher, "Silent Student", "demo1234", 8)
 	code, body = c.do("GET", fmt.Sprintf("/api/typing/sessions/%d/results", sessionID), teacher, nil)
-	results = body["results"].([]any)
+	results = body.objects("results")
 	if code != http.StatusOK || len(results) != 2 {
 		t.Fatalf("typing results with unstarted student = %d: %v", code, body)
 	}
-	unstarted := results[1].(map[string]any)
-	if unstarted["studentName"] != "Silent Student" || unstarted["submitted"] != false {
+	unstarted := results[1]
+	if unstarted.str("studentName") != "Silent Student" || unstarted.boolean("submitted") != false {
 		t.Fatalf("unstarted student row = %v", unstarted)
 	}
-	if results[0].(map[string]any)["submitted"] != true {
+	if results[0].boolean("submitted") != true {
 		t.Fatalf("submitted student row = %v", results[0])
 	}
 
-	code, body = c.do("PUT", fmt.Sprintf("/api/typing/sessions/%d/allow", sessionID), teacher, map[string]any{"allowed": false})
+	code, body = c.do("PUT", fmt.Sprintf("/api/typing/sessions/%d/allow", sessionID), teacher, request("allowed", false))
 	if code != http.StatusOK {
 		t.Fatalf("lock typing = %d: %v", code, body)
 	}
 	code, body = c.do("GET", "/api/typing", studentToken, nil)
-	if body["session"].(map[string]any)["allowed"] != false {
-		t.Fatalf("locked session = %v", body["session"])
+	if body.obj("session").boolean("allowed") != false {
+		t.Fatalf("locked session = %v", body.value("session"))
 	}
 
-	code, body = c.do("POST", "/api/typing/results", studentToken, map[string]any{
-		"sessionId": sessionID, "text": "hello world",
-	})
+	code, body = c.do("POST", "/api/typing/results", studentToken, request("sessionId", sessionID, "text", "hello world"))
 	if code != http.StatusForbidden || errorCode(body) != "typing_locked" {
 		t.Fatalf("result while locked = %d / %s", code, errorCode(body))
 	}
@@ -964,7 +911,7 @@ func TestTypingFlow(t *testing.T) {
 	}
 
 	code, body = c.do("GET", "/api/typing", studentToken, nil)
-	if body["active"] != false {
+	if body.boolean("active") != false {
 		t.Fatalf("stopped session = %v", body)
 	}
 }
@@ -973,39 +920,33 @@ func TestFreeTypingFlow(t *testing.T) {
 	c := newClient(t)
 	teacher := c.loginTeacher()
 
-	code, body := c.do("POST", "/api/typing/sessions", teacher, map[string]any{
-		"mode": "free", "durationMinutes": 5,
-	})
+	code, body := c.do("POST", "/api/typing/sessions", teacher, request("mode", "free", "durationMinutes", 5))
 	if code != http.StatusOK {
 		t.Fatalf("start free typing = %d: %v", code, body)
 	}
-	sessionID := int64(body["id"].(float64))
+	sessionID := body.integer("id")
 
 	studentToken, _ := c.registerOK(teacher, "Free Typing Student", "demo1234", 7)
 	code, body = c.do("GET", "/api/typing", studentToken, nil)
-	if code != http.StatusOK || body["active"] != true {
+	if code != http.StatusOK || body.boolean("active") != true {
 		t.Fatalf("current free typing = %d: %v", code, body)
 	}
-	if body["session"].(map[string]any)["mode"] != "free" {
-		t.Fatalf("free session = %v", body["session"])
+	if body.obj("session").str("mode") != "free" {
+		t.Fatalf("free session = %v", body.value("session"))
 	}
 
-	code, body = c.do("POST", "/api/typing/results", studentToken, map[string]any{
-		"sessionId": sessionID, "text": "abc",
-	})
+	code, body = c.do("POST", "/api/typing/results", studentToken, request("sessionId", sessionID, "text", "abc"))
 	if code != http.StatusOK {
 		t.Fatalf("save free result = %d: %v", code, body)
 	}
-	code, body = c.do("POST", "/api/typing/results", studentToken, map[string]any{
-		"sessionId": sessionID, "text": "abcdef",
-	})
+	code, body = c.do("POST", "/api/typing/results", studentToken, request("sessionId", sessionID, "text", "abcdef"))
 	if code != http.StatusOK {
 		t.Fatalf("update free result = %d: %v", code, body)
 	}
 
 	code, body = c.do("GET", fmt.Sprintf("/api/typing/sessions/%d/results", sessionID), teacher, nil)
-	results := body["results"].([]any)
-	if code != http.StatusOK || len(results) != 1 || results[0].(map[string]any)["correct"] != float64(6) {
+	results := body.objects("results")
+	if code != http.StatusOK || len(results) != 1 || results[0].num("correct") != float64(6) {
 		t.Fatalf("free typing results = %d: %v", code, body)
 	}
 
@@ -1018,51 +959,43 @@ func TestFreeArticleTypingFlow(t *testing.T) {
 	c := newClient(t)
 	teacher := c.loginTeacher()
 
-	code, body := c.do("POST", "/api/typing/articles", teacher, map[string]any{
-		"title": "Pick Me", "body": "abcde", "language": "en",
-	})
+	code, body := c.do("POST", "/api/typing/articles", teacher, request("title", "Pick Me", "body", "abcde", "language", "en"))
 	if code != http.StatusOK {
 		t.Fatalf("create article = %d: %v", code, body)
 	}
-	articleID := int64(body["id"].(float64))
+	articleID := body.integer("id")
 
-	code, body = c.do("POST", "/api/typing/sessions", teacher, map[string]any{
-		"mode": "article", "durationMinutes": 5,
-	})
+	code, body = c.do("POST", "/api/typing/sessions", teacher, request("mode", "article", "durationMinutes", 5))
 	if code != http.StatusOK {
 		t.Fatalf("start free article typing = %d: %v", code, body)
 	}
-	sessionID := int64(body["id"].(float64))
+	sessionID := body.integer("id")
 
 	studentToken, _ := c.registerOK(teacher, "Free Article Student", "demo1234", 7)
 	code, body = c.do("GET", "/api/typing", studentToken, nil)
-	if code != http.StatusOK || body["active"] != true {
+	if code != http.StatusOK || body.boolean("active") != true {
 		t.Fatalf("current free article typing = %d: %v", code, body)
 	}
-	if body["session"].(map[string]any)["mode"] != "article" {
-		t.Fatalf("free article session = %v", body["session"])
+	if body.obj("session").str("mode") != "article" {
+		t.Fatalf("free article session = %v", body.value("session"))
 	}
-	if listLen(body["articles"]) != 1 {
-		t.Fatalf("free article library = %v", body["articles"])
+	if body.arrayLen("articles") != 1 {
+		t.Fatalf("free article library = %v", body.value("articles"))
 	}
 
 	// The chosen article is required: there is no fixed article to fall back on.
-	code, body = c.do("POST", "/api/typing/results", studentToken, map[string]any{
-		"sessionId": sessionID, "text": "abcde",
-	})
+	code, body = c.do("POST", "/api/typing/results", studentToken, request("sessionId", sessionID, "text", "abcde"))
 	if code != http.StatusNotFound || errorCode(body) != "article_not_found" {
 		t.Fatalf("result without an article = %d / %s", code, errorCode(body))
 	}
-	code, body = c.do("POST", "/api/typing/results", studentToken, map[string]any{
-		"sessionId": sessionID, "articleId": articleID, "text": "abcde",
-	})
-	if wpm, _ := body["wpm"].(float64); code != http.StatusOK || wpm <= 0 {
+	code, body = c.do("POST", "/api/typing/results", studentToken, request("sessionId", sessionID, "articleId", articleID, "text", "abcde"))
+	if wpm := body.num("wpm"); code != http.StatusOK || wpm <= 0 {
 		t.Fatalf("save free article result = %d: %v", code, body)
 	}
 
 	code, body = c.do("GET", fmt.Sprintf("/api/typing/sessions/%d/results", sessionID), teacher, nil)
-	results := body["results"].([]any)
-	if code != http.StatusOK || len(results) != 1 || results[0].(map[string]any)["submitted"] != true {
+	results := body.objects("results")
+	if code != http.StatusOK || len(results) != 1 || results[0].boolean("submitted") != true {
 		t.Fatalf("free article results = %d: %v", code, body)
 	}
 
@@ -1076,9 +1009,7 @@ func TestClassroomUpdateValidationIsAtomic(t *testing.T) {
 	teacher := c.loginTeacher()
 	studentToken, _ := c.registerOK(teacher, "Atomic Student", "demo1234", 2)
 
-	code, body := c.do("PUT", "/api/classroom", teacher, map[string]any{
-		"className": "Class 02", "seatRows": 31,
-	})
+	code, body := c.do("PUT", "/api/classroom", teacher, request("className", "Class 02", "seatRows", 31))
 	if code != http.StatusBadRequest || errorCode(body) != "invalid_seat_rows" {
 		t.Fatalf("invalid update = %d / %s", code, errorCode(body))
 	}
@@ -1086,7 +1017,7 @@ func TestClassroomUpdateValidationIsAtomic(t *testing.T) {
 		t.Fatalf("rejected update cleared the student session: %d %v", code, body)
 	}
 	_, body = c.do("GET", "/api/classroom", teacher, nil)
-	if name := body["class"].(map[string]any)["name"]; name != "Class 01" {
+	if name := body.obj("class").str("name"); name != "Class 01" {
 		t.Fatalf("class switched despite rejected update: %v", name)
 	}
 }
@@ -1095,17 +1026,15 @@ func TestDeleteStudentWithQuickAnswer(t *testing.T) {
 	c := newClient(t)
 	teacher := c.loginTeacher()
 	studentToken, studentBody := c.registerOK(teacher, "Answer Student", "demo1234", 3)
-	studentID := int64(studentBody["user"].(map[string]any)["id"].(float64))
+	studentID := studentBody.obj("user").integer("id")
 
-	code, body := c.do("POST", "/api/quick-response", teacher, map[string]any{
-		"question": "Pick", "options": []string{"A", "B"}, "correctIndex": 0, "durationSeconds": 60,
-	})
+	code, body := c.do("POST", "/api/quick-response", teacher, request("question", "Pick", "options", []string{"A", "B"}, "correctIndex", 0, "durationSeconds", 60))
 	if code != http.StatusOK {
 		t.Fatalf("start quick response = %d: %v", code, body)
 	}
-	responseID := int64(body["response"].(map[string]any)["id"].(float64))
+	responseID := body.obj("response").integer("id")
 	if code, body := c.do("POST", fmt.Sprintf("/api/quick-response/%d/answer", responseID), studentToken,
-		map[string]any{"optionIndex": 0}); code != http.StatusOK {
+		request("optionIndex", 0)); code != http.StatusOK {
 		t.Fatalf("answer = %d: %v", code, body)
 	}
 
@@ -1124,27 +1053,25 @@ func TestDeleteClassWithReferences(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("register = %d: %v", status, body)
 	}
-	studentToken := body["token"].(string)
-	studentID := int64(body["user"].(map[string]any)["id"].(float64))
+	studentToken := body.str("token")
+	studentID := body.obj("user").integer("id")
 
-	code, body := c.do("POST", "/api/quick-response", teacher, map[string]any{
-		"question": "Pick", "options": []string{"A", "B"}, "correctIndex": 1, "durationSeconds": 60,
-	})
+	code, body := c.do("POST", "/api/quick-response", teacher, request("question", "Pick", "options", []string{"A", "B"}, "correctIndex", 1, "durationSeconds", 60))
 	if code != http.StatusOK {
 		t.Fatalf("start quick response = %d: %v", code, body)
 	}
-	responseID := int64(body["response"].(map[string]any)["id"].(float64))
+	responseID := body.obj("response").integer("id")
 	if code, body := c.do("POST", fmt.Sprintf("/api/quick-response/%d/answer", responseID), studentToken,
-		map[string]any{"optionIndex": 1}); code != http.StatusOK {
+		request("optionIndex", 1)); code != http.StatusOK {
 		t.Fatalf("answer = %d: %v", code, body)
 	}
 
-	code, body = c.do("POST", "/api/classes", teacher, map[string]any{"name": "Target"})
+	code, body = c.do("POST", "/api/classes", teacher, request("name", "Target"))
 	if code != http.StatusOK {
 		t.Fatalf("create target class = %d: %v", code, body)
 	}
-	targetID := int64(body["id"].(float64))
-	if code, _ := c.do("PUT", "/api/classroom", teacher, map[string]any{"classId": targetID}); code != http.StatusOK {
+	targetID := body.integer("id")
+	if code, _ := c.do("PUT", "/api/classroom", teacher, request("classId", targetID)); code != http.StatusOK {
 		t.Fatalf("switch class = %d", code)
 	}
 
@@ -1159,8 +1086,8 @@ func TestDeleteClassWithReferences(t *testing.T) {
 
 	_, body = c.do("GET", "/api/students", teacher, nil)
 	found := false
-	for _, raw := range body["students"].([]any) {
-		if int64(raw.(map[string]any)["id"].(float64)) == studentID {
+	for _, raw := range body.objects("students") {
+		if raw.integer("id") == studentID {
 			found = true
 		}
 	}
@@ -1168,7 +1095,7 @@ func TestDeleteClassWithReferences(t *testing.T) {
 		t.Fatalf("moved student missing from the target class")
 	}
 	_, body = c.do("GET", "/api/quick-response", teacher, nil)
-	if body["response"] == nil {
+	if body.isNull("response") {
 		t.Fatalf("quick response history was lost")
 	}
 }
@@ -1177,12 +1104,10 @@ func TestLargeAttachmentAccepted(t *testing.T) {
 	c := newClient(t)
 	teacher := c.loginTeacher()
 	_, studentBody := c.registerOK(teacher, "File Student", "demo1234", 5)
-	studentID := int64(studentBody["user"].(map[string]any)["id"].(float64))
+	studentID := studentBody.obj("user").integer("id")
 
 	data := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte("x"), 2<<20))
-	code, body := c.do("POST", "/api/messages", teacher, map[string]any{
-		"studentId": studentID, "attachmentName": "big.bin", "attachmentData": data,
-	})
+	code, body := c.do("POST", "/api/messages", teacher, request("studentId", studentID, "attachmentName", "big.bin", "attachmentData", data))
 	if code != http.StatusOK {
 		t.Fatalf("2 MB attachment = %d: %v", code, body)
 	}
@@ -1191,30 +1116,26 @@ func TestLargeAttachmentAccepted(t *testing.T) {
 func TestTypingSessionsAreClassScoped(t *testing.T) {
 	c := newClient(t)
 	teacher := c.loginTeacher()
-	code, body := c.do("POST", "/api/typing/articles", teacher, map[string]any{
-		"title": "Scoped Article", "body": "hello", "language": "en",
-	})
+	code, body := c.do("POST", "/api/typing/articles", teacher, request("title", "Scoped Article", "body", "hello", "language", "en"))
 	if code != http.StatusOK {
 		t.Fatalf("create article = %d: %v", code, body)
 	}
-	articleID := int64(body["id"].(float64))
-	if code, body := c.do("POST", "/api/typing/sessions", teacher, map[string]any{
-		"articleId": articleID, "mode": "fixed", "durationMinutes": 5,
-	}); code != http.StatusOK {
+	articleID := body.integer("id")
+	if code, body := c.do("POST", "/api/typing/sessions", teacher, request("articleId", articleID, "mode", "fixed", "durationMinutes", 5)); code != http.StatusOK {
 		t.Fatalf("start typing = %d: %v", code, body)
 	}
 
-	code, body = c.do("POST", "/api/classes", teacher, map[string]any{"name": "Typing Target"})
+	code, body = c.do("POST", "/api/classes", teacher, request("name", "Typing Target"))
 	if code != http.StatusOK {
 		t.Fatalf("create class = %d: %v", code, body)
 	}
-	targetID := int64(body["id"].(float64))
-	if code, _ := c.do("PUT", "/api/classroom", teacher, map[string]any{"classId": targetID}); code != http.StatusOK {
+	targetID := body.integer("id")
+	if code, _ := c.do("PUT", "/api/classroom", teacher, request("classId", targetID)); code != http.StatusOK {
 		t.Fatalf("switch class = %d", code)
 	}
 	_, body = c.do("GET", "/api/typing/sessions", teacher, nil)
-	if listLen(body["sessions"]) != 0 {
-		t.Fatalf("sessions from another class leaked: %v", body["sessions"])
+	if body.arrayLen("sessions") != 0 {
+		t.Fatalf("sessions from another class leaked: %v", body.value("sessions"))
 	}
 }
 
@@ -1222,32 +1143,28 @@ func TestOnlyDraftsCanBePublished(t *testing.T) {
 	c := newClient(t)
 	teacher := c.loginTeacher()
 
-	code, body := c.do("POST", "/api/guides", teacher, map[string]any{
-		"title": "Publish Once", "blocks": json.RawMessage(`[{"kind":"text","body":"x"}]`),
-	})
+	code, body := c.do("POST", "/api/guides", teacher, request("title", "Publish Once", "blocks", json.RawMessage(`[{"kind":"text","body":"x"}]`)))
 	if code != http.StatusOK {
 		t.Fatalf("create guide = %d: %v", code, body)
 	}
-	guideID := int64(body["id"].(float64))
-	if code, body := c.do("POST", fmt.Sprintf("/api/guides/%d/publish", guideID), teacher, map[string]any{}); code != http.StatusOK {
+	guideID := body.integer("id")
+	if code, body := c.do("POST", fmt.Sprintf("/api/guides/%d/publish", guideID), teacher, request()); code != http.StatusOK {
 		t.Fatalf("publish guide = %d: %v", code, body)
 	}
-	code, body = c.do("POST", fmt.Sprintf("/api/guides/%d/publish", guideID), teacher, map[string]any{})
+	code, body = c.do("POST", fmt.Sprintf("/api/guides/%d/publish", guideID), teacher, request())
 	if code != http.StatusConflict || errorCode(body) != "guide_locked" {
 		t.Fatalf("republish guide = %d / %s", code, errorCode(body))
 	}
 
-	code, body = c.do("POST", "/api/quizzes", teacher, map[string]any{
-		"title": "Publish Once", "modules": json.RawMessage(`[{"kind":"judge","correct":true}]`),
-	})
+	code, body = c.do("POST", "/api/quizzes", teacher, request("title", "Publish Once", "modules", json.RawMessage(`[{"kind":"judge","correct":true}]`)))
 	if code != http.StatusOK {
 		t.Fatalf("create quiz = %d: %v", code, body)
 	}
-	quizID := int64(body["id"].(float64))
-	if code, body := c.do("POST", fmt.Sprintf("/api/quizzes/%d/publish", quizID), teacher, map[string]any{}); code != http.StatusOK {
+	quizID := body.integer("id")
+	if code, body := c.do("POST", fmt.Sprintf("/api/quizzes/%d/publish", quizID), teacher, request()); code != http.StatusOK {
 		t.Fatalf("publish quiz = %d: %v", code, body)
 	}
-	code, body = c.do("POST", fmt.Sprintf("/api/quizzes/%d/publish", quizID), teacher, map[string]any{})
+	code, body = c.do("POST", fmt.Sprintf("/api/quizzes/%d/publish", quizID), teacher, request())
 	if code != http.StatusConflict || errorCode(body) != "quiz_locked" {
 		t.Fatalf("republish quiz = %d / %s", code, errorCode(body))
 	}
@@ -1295,7 +1212,7 @@ func TestEventsDefaultToLive(t *testing.T) {
 	}
 	defer resp.Body.Close()
 
-	if code, body := c.do("PUT", "/api/classroom", teacher, map[string]any{"lessonTopic": "Live"}); code != http.StatusOK {
+	if code, body := c.do("PUT", "/api/classroom", teacher, request("lessonTopic", "Live")); code != http.StatusOK {
 		t.Fatalf("update classroom = %d: %v", code, body)
 	}
 	scanner := bufio.NewScanner(resp.Body)
@@ -1316,54 +1233,108 @@ func TestQuickResponseFlow(t *testing.T) {
 	teacher := c.loginTeacher()
 	studentToken, _ := c.registerOK(teacher, "Quick Student", "demo1234", 4)
 
-	code, body := c.do("POST", "/api/quick-response", teacher, map[string]any{
-		"question": "Pick B", "options": []string{"A", "B", "C"}, "correctIndex": 1, "durationSeconds": 60,
-	})
+	code, body := c.do("POST", "/api/quick-response", teacher, request("question", "Pick B", "options", []string{"A", "B", "C"}, "correctIndex", 1, "durationSeconds", 60))
 	if code != http.StatusOK {
 		t.Fatalf("start quick response = %d: %v", code, body)
 	}
-	response := body["response"].(map[string]any)
-	id := int64(response["id"].(float64))
+	response := body.obj("response")
+	id := response.integer("id")
 
 	code, body = c.do("GET", "/api/quick-response", studentToken, nil)
-	studentView := body["response"].(map[string]any)
-	if code != http.StatusOK || studentView["question"] != "Pick B" {
+	studentView := body.obj("response")
+	if code != http.StatusOK || studentView.str("question") != "Pick B" {
 		t.Fatalf("student quick response = %d: %v", code, body)
 	}
-	if _, leaked := studentView["correctIndex"]; leaked {
+	if studentView.has("correctIndex") {
 		t.Fatalf("correct index leaked before the end: %v", studentView)
 	}
 
-	code, body = c.do("POST", fmt.Sprintf("/api/quick-response/%d/answer", id), studentToken, map[string]any{"optionIndex": 1})
-	if code != http.StatusOK || body["selected"] != float64(1) {
+	code, body = c.do("POST", fmt.Sprintf("/api/quick-response/%d/answer", id), studentToken, request("optionIndex", 1))
+	if code != http.StatusOK || body.num("selected") != float64(1) {
 		t.Fatalf("answer = %d: %v", code, body)
 	}
-	code, body = c.do("POST", fmt.Sprintf("/api/quick-response/%d/answer", id), studentToken, map[string]any{"optionIndex": 2})
+	code, body = c.do("POST", fmt.Sprintf("/api/quick-response/%d/answer", id), studentToken, request("optionIndex", 2))
 	if code != http.StatusConflict || errorCode(body) != "already_answered" {
 		t.Fatalf("second answer = %d / %s", code, errorCode(body))
 	}
 
 	code, body = c.do("GET", "/api/quick-response", teacher, nil)
-	teacherView := body["response"].(map[string]any)
-	counts := teacherView["counts"].([]any)
-	if code != http.StatusOK || int(counts[1].(float64)) != 1 || len(teacherView["answers"].([]any)) != 1 {
+	teacherView := body.obj("response")
+	counts := teacherView.numbers("counts")
+	if code != http.StatusOK || int(counts[1]) != 1 || teacherView.arrayLen("answers") != 1 {
 		t.Fatalf("teacher quick response = %d: %v", code, body)
 	}
 
 	code, body = c.do("POST", fmt.Sprintf("/api/quick-response/%d/end", id), teacher, nil)
-	if code != http.StatusOK || body["response"].(map[string]any)["status"] != "ended" {
+	if code != http.StatusOK || body.obj("response").str("status") != "ended" {
 		t.Fatalf("end quick response = %d: %v", code, body)
 	}
 
 	code, body = c.do("GET", "/api/quick-response", studentToken, nil)
-	studentView = body["response"].(map[string]any)
-	if code != http.StatusOK || studentView["result"] != "correct" || studentView["correctIndex"] != float64(1) {
+	studentView = body.obj("response")
+	if code != http.StatusOK || studentView.str("result") != "correct" || studentView.num("correctIndex") != float64(1) {
 		t.Fatalf("student result = %d: %v", code, body)
 	}
 
-	code, body = c.do("POST", fmt.Sprintf("/api/quick-response/%d/answer", id), studentToken, map[string]any{"optionIndex": 0})
+	code, body = c.do("POST", fmt.Sprintf("/api/quick-response/%d/answer", id), studentToken, request("optionIndex", 0))
 	if code != http.StatusConflict || errorCode(body) != "response_closed" {
 		t.Fatalf("answer after end = %d / %s", code, errorCode(body))
+	}
+}
+
+func TestQuickResponseHistory(t *testing.T) {
+	c := newClient(t)
+	teacher := c.loginTeacher()
+	studentToken, _ := c.registerOK(teacher, "History Student", "demo1234", 4)
+
+	code, body := c.do("GET", "/api/quick-response/history", teacher, nil)
+	if code != http.StatusOK || body.arrayLen("items") != 0 {
+		t.Fatalf("empty history = %d: %v", code, body)
+	}
+	if code, _ := c.do("GET", "/api/quick-response/history", studentToken, nil); code != http.StatusForbidden {
+		t.Fatalf("student history = %d", code)
+	}
+
+	code, body = c.do("POST", "/api/quick-response", teacher, request("question", "First", "options", []string{"A", "B"}, "correctIndex", 0, "durationSeconds", 60))
+	if code != http.StatusOK {
+		t.Fatalf("start first = %d: %v", code, body)
+	}
+	firstID := body.obj("response").integer("id")
+	if code, body := c.do("POST", fmt.Sprintf("/api/quick-response/%d/answer", firstID), studentToken, request("optionIndex", 0)); code != http.StatusOK {
+		t.Fatalf("answer first = %d: %v", code, body)
+	}
+	if code, body := c.do("POST", fmt.Sprintf("/api/quick-response/%d/end", firstID), teacher, nil); code != http.StatusOK {
+		t.Fatalf("end first = %d: %v", code, body)
+	}
+
+	code, body = c.do("POST", "/api/quick-response", teacher, request("question", "Second", "options", []string{"A", "B"}, "correctIndex", 1, "durationSeconds", 60))
+	if code != http.StatusOK {
+		t.Fatalf("start second = %d: %v", code, body)
+	}
+	secondID := body.obj("response").integer("id")
+
+	code, body = c.do("GET", "/api/quick-response/history", teacher, nil)
+	if code != http.StatusOK {
+		t.Fatalf("history = %d: %v", code, body)
+	}
+	items := body.objects("items")
+	if len(items) != 1 || items[0].str("question") != "First" || items[0].str("status") != "ended" {
+		t.Fatalf("history after first end = %v", items)
+	}
+	if items[0].str("endedAt") == "" || items[0].integer("correctIndex") != 0 || items[0].arrayLen("answers") != 1 {
+		t.Fatalf("history detail = %v", items[0])
+	}
+	if counts := items[0].numbers("counts"); len(counts) < 1 || int(counts[0]) != 1 {
+		t.Fatalf("history counts = %v", counts)
+	}
+
+	if code, body := c.do("POST", fmt.Sprintf("/api/quick-response/%d/end", secondID), teacher, nil); code != http.StatusOK {
+		t.Fatalf("end second = %d: %v", code, body)
+	}
+	code, body = c.do("GET", "/api/quick-response/history", teacher, nil)
+	items = body.objects("items")
+	if code != http.StatusOK || len(items) != 2 || items[0].str("question") != "Second" || items[1].str("question") != "First" {
+		t.Fatalf("ordered history = %d: %v", code, body)
 	}
 }
 
@@ -1371,41 +1342,37 @@ func TestEnrollmentRequests(t *testing.T) {
 	c := newClient(t)
 	teacher := c.loginTeacher()
 
-	status, body := c.do("POST", "/api/enrollment/request", "", map[string]any{
-		"hostname": "NEW-PC", "fingerprint": "fp-new",
-	})
+	status, body := c.do("POST", "/api/enrollment/request", "", request("hostname", "NEW-PC", "fingerprint", "fp-new"))
 	if status != http.StatusOK {
 		t.Fatalf("enrollment request = %d: %v", status, body)
 	}
-	requestID := int64(body["id"].(float64))
+	requestID := body.integer("id")
 
-	status, body = c.do("POST", "/api/enrollment/request", "", map[string]any{
-		"hostname": "NEW-PC", "fingerprint": "fp-new",
-	})
-	if status != http.StatusOK || int64(body["id"].(float64)) != requestID {
+	status, body = c.do("POST", "/api/enrollment/request", "", request("hostname", "NEW-PC", "fingerprint", "fp-new"))
+	if status != http.StatusOK || body.integer("id") != requestID {
 		t.Fatalf("duplicate request = %d: %v", status, body)
 	}
 
 	_, body = c.do("GET", "/api/classroom", teacher, nil)
-	if listLen(body["enrollmentRequests"]) != 1 {
-		t.Fatalf("pending requests = %v", body["enrollmentRequests"])
+	if body.arrayLen("enrollmentRequests") != 1 {
+		t.Fatalf("pending requests = %v", body.value("enrollmentRequests"))
 	}
 
 	c.setHostname(teacher, 3, "OLD-PC")
-	status, body = c.do("POST", fmt.Sprintf("/api/enrollment/requests/%d/approve", requestID), teacher, map[string]any{"seat": 3})
+	status, body = c.do("POST", fmt.Sprintf("/api/enrollment/requests/%d/approve", requestID), teacher, request("seat", 3))
 	if status != http.StatusOK {
 		t.Fatalf("approve request = %d: %v", status, body)
 	}
 
 	status, body = c.do("GET", "/api/machines", teacher, nil)
-	seat3 := body["machines"].([]any)[2].(map[string]any)
-	if seat3["hostname"] != "NEW-PC" || seat3["fingerprint"] != "fp-new" {
+	seat3 := body.objects("machines")[2]
+	if seat3.str("hostname") != "NEW-PC" || seat3.str("fingerprint") != "fp-new" {
 		t.Fatalf("approved mapping = %v", seat3)
 	}
 
 	_, body = c.do("GET", "/api/classroom", teacher, nil)
-	if listLen(body["enrollmentRequests"]) != 0 {
-		t.Fatalf("requests should be empty after approval: %v", body["enrollmentRequests"])
+	if body.has("enrollmentRequests") && body.arrayLen("enrollmentRequests") != 0 {
+		t.Fatalf("requests should be empty after approval: %v", body.value("enrollmentRequests"))
 	}
 
 	enroll := c.createCode(teacher)
@@ -1414,20 +1381,18 @@ func TestEnrollmentRequests(t *testing.T) {
 		t.Fatalf("register approved machine = %d: %v", status, body)
 	}
 
-	status, body = c.do("POST", "/api/enrollment/request", "", map[string]any{
-		"hostname": "OTHER-PC", "fingerprint": "fp-other",
-	})
-	otherID := int64(body["id"].(float64))
+	status, body = c.do("POST", "/api/enrollment/request", "", request("hostname", "OTHER-PC", "fingerprint", "fp-other"))
+	otherID := body.integer("id")
 	status, body = c.do("POST", fmt.Sprintf("/api/enrollment/requests/%d/reject", otherID), teacher, nil)
 	if status != http.StatusOK {
 		t.Fatalf("reject request = %d: %v", status, body)
 	}
-	status, body = c.do("POST", fmt.Sprintf("/api/enrollment/requests/%d/approve", otherID), teacher, map[string]any{"seat": 4})
+	status, body = c.do("POST", fmt.Sprintf("/api/enrollment/requests/%d/approve", otherID), teacher, request("seat", 4))
 	if status != http.StatusConflict || errorCode(body) != "request_resolved" {
 		t.Fatalf("approve rejected request = %d / %s", status, errorCode(body))
 	}
 
-	status, _ = c.do("POST", fmt.Sprintf("/api/enrollment/requests/%d/approve", requestID), "", map[string]any{"seat": 2})
+	status, _ = c.do("POST", fmt.Sprintf("/api/enrollment/requests/%d/approve", requestID), "", request("seat", 2))
 	if status != http.StatusUnauthorized {
 		t.Fatalf("anonymous approve = %d", status)
 	}
@@ -1438,23 +1403,23 @@ func TestMessagingFlow(t *testing.T) {
 	teacher := c.loginTeacher()
 
 	studentToken, studentBody := c.registerOK(teacher, "Msg Student", "demo1234", 7)
-	studentID := int64(studentBody["user"].(map[string]any)["id"].(float64))
+	studentID := studentBody.obj("user").integer("id")
 	otherToken, _ := c.registerOK(teacher, "Other Student", "demo1234", 8)
 
-	code, body := c.do("POST", "/api/messages", studentToken, map[string]any{"body": "Hello teacher"})
+	code, body := c.do("POST", "/api/messages", studentToken, request("body", "Hello teacher"))
 	if code != http.StatusOK {
 		t.Fatalf("student message = %d: %v", code, body)
 	}
 
 	code, body = c.do("GET", "/api/messages", teacher, nil)
-	if code != http.StatusOK || listLen(body["threads"]) != 2 {
+	if code != http.StatusOK || body.arrayLen("threads") != 2 {
 		t.Fatalf("threads = %d: %v", code, body)
 	}
 	unread := 0
-	for _, raw := range body["threads"].([]any) {
-		thread := raw.(map[string]any)
-		if int64(thread["studentId"].(float64)) == studentID {
-			unread = int(thread["unread"].(float64))
+	for _, raw := range body.objects("threads") {
+		thread := raw
+		if thread.integer("studentId") == studentID {
+			unread = int(thread.num("unread"))
 		}
 	}
 	if unread != 1 {
@@ -1462,27 +1427,25 @@ func TestMessagingFlow(t *testing.T) {
 	}
 
 	code, body = c.do("GET", fmt.Sprintf("/api/messages?studentId=%d", studentID), teacher, nil)
-	if code != http.StatusOK || listLen(body["messages"]) != 1 {
+	if code != http.StatusOK || body.arrayLen("messages") != 1 {
 		t.Fatalf("thread messages = %d: %v", code, body)
 	}
 
-	code, body = c.do("POST", "/api/messages", teacher, map[string]any{"studentId": studentID, "body": "Hello student"})
+	code, body = c.do("POST", "/api/messages", teacher, request("studentId", studentID, "body", "Hello student"))
 	if code != http.StatusOK {
 		t.Fatalf("teacher message = %d: %v", code, body)
 	}
 
 	code, body = c.do("GET", "/api/messages", studentToken, nil)
-	if code != http.StatusOK || listLen(body["messages"]) != 2 {
+	if code != http.StatusOK || body.arrayLen("messages") != 2 {
 		t.Fatalf("student thread = %d: %v", code, body)
 	}
 
-	code, body = c.do("POST", "/api/messages", teacher, map[string]any{
-		"studentId": studentID, "attachmentName": "note.txt", "attachmentData": "aGVsbG8=",
-	})
+	code, body = c.do("POST", "/api/messages", teacher, request("studentId", studentID, "attachmentName", "note.txt", "attachmentData", "aGVsbG8="))
 	if code != http.StatusOK {
 		t.Fatalf("attachment message = %d: %v", code, body)
 	}
-	messageID := int64(body["id"].(float64))
+	messageID := body.integer("id")
 
 	fetch := func(token string) (*http.Response, string) {
 		t.Helper()
@@ -1508,11 +1471,11 @@ func TestMessagingFlow(t *testing.T) {
 		t.Fatalf("other student attachment = %d", resp.StatusCode)
 	}
 
-	code, body = c.do("PUT", fmt.Sprintf("/api/students/%d/mute", studentID), teacher, map[string]any{"minutes": 5, "reason": "noise"})
+	code, body = c.do("PUT", fmt.Sprintf("/api/students/%d/mute", studentID), teacher, request("minutes", 5, "reason", "noise"))
 	if code != http.StatusOK {
 		t.Fatalf("mute = %d: %v", code, body)
 	}
-	code, body = c.do("POST", "/api/messages", studentToken, map[string]any{"body": "muted?"})
+	code, body = c.do("POST", "/api/messages", studentToken, request("body", "muted?"))
 	if code != http.StatusForbidden || errorCode(body) != "muted" {
 		t.Fatalf("muted message = %d / %s", code, errorCode(body))
 	}
@@ -1520,12 +1483,12 @@ func TestMessagingFlow(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("unmute = %d: %v", code, body)
 	}
-	code, body = c.do("POST", "/api/messages", studentToken, map[string]any{"body": "after mute"})
+	code, body = c.do("POST", "/api/messages", studentToken, request("body", "after mute"))
 	if code != http.StatusOK {
 		t.Fatalf("message after mute = %d: %v", code, body)
 	}
 
-	code, body = c.do("POST", "/api/messages", studentToken, map[string]any{"body": "  "})
+	code, body = c.do("POST", "/api/messages", studentToken, request("body", "  "))
 	if code != http.StatusBadRequest || errorCode(body) != "empty_message" {
 		t.Fatalf("empty message = %d / %s", code, errorCode(body))
 	}
@@ -1536,16 +1499,16 @@ func TestAdminManagement(t *testing.T) {
 	teacher := c.loginTeacher()
 
 	studentToken, studentBody := c.registerOK(teacher, "Manage Student", "demo1234", 9)
-	studentID := int64(studentBody["user"].(map[string]any)["id"].(float64))
+	studentID := studentBody.obj("user").integer("id")
 
-	status, body := c.do("POST", "/api/classes", teacher, map[string]any{"name": "Class 09"})
+	status, body := c.do("POST", "/api/classes", teacher, request("name", "Class 09"))
 	if status != http.StatusOK {
 		t.Fatalf("create class = %d: %v", status, body)
 	}
-	classID := int64(body["id"].(float64))
+	classID := body.integer("id")
 
 	status, body = c.do("PUT", fmt.Sprintf("/api/students/%d/placement", studentID), teacher,
-		map[string]any{"classId": classID, "seat": 5})
+		request("classId", classID, "seat", 5))
 	if status != http.StatusOK {
 		t.Fatalf("move student = %d: %v", status, body)
 	}
@@ -1554,8 +1517,8 @@ func TestAdminManagement(t *testing.T) {
 	}
 
 	status, body = c.do("GET", "/api/export", teacher, nil)
-	if status != http.StatusOK || len(body["classes"].([]any)) != 3 {
-		t.Fatalf("export = %d: %v", status, body["classes"])
+	if status != http.StatusOK || body.arrayLen("classes") != 3 {
+		t.Fatalf("export = %d: %v", status, body.value("classes"))
 	}
 
 	status, body = c.do("DELETE", fmt.Sprintf("/api/students/%d", studentID), teacher, nil)
@@ -1575,9 +1538,7 @@ func TestAdminManagement(t *testing.T) {
 
 	blocked := false
 	for i := 0; i < 12; i++ {
-		status, _ = c.do("POST", "/api/auth/login", "", map[string]any{
-			"role": "teacher", "username": "teacher", "password": "wrong",
-		})
+		status, _ = c.do("POST", "/api/auth/login", "", request("role", "teacher", "username", "teacher", "password", "wrong"))
 		if status == http.StatusTooManyRequests {
 			blocked = true
 			break
@@ -1633,7 +1594,7 @@ func TestEventReplay(t *testing.T) {
 	}
 
 	// Live events for an already connected client arrive without replay.
-	if code, body := c.do("PUT", "/api/classroom", teacher, map[string]any{"lessonTopic": "Live"}); code != http.StatusOK {
+	if code, body := c.do("PUT", "/api/classroom", teacher, request("lessonTopic", "Live")); code != http.StatusOK {
 		t.Fatalf("update classroom = %d: %v", code, body)
 	}
 	live := false
@@ -1657,16 +1618,16 @@ func TestEventReplay(t *testing.T) {
 func TestSeatLimitFollowsSeatCount(t *testing.T) {
 	c := newClient(t)
 	teacher := c.loginTeacher()
-	if code, body := c.do("PUT", "/api/classroom", teacher, map[string]any{"seatRows": 1, "seatColumns": 2}); code != http.StatusOK {
+	if code, body := c.do("PUT", "/api/classroom", teacher, request("seatRows", 1, "seatColumns", 2)); code != http.StatusOK {
 		t.Fatalf("set seat count = %d: %v", code, body)
 	}
 
-	status, body := c.do("PUT", "/api/machines/3", teacher, map[string]any{"hostname": "PC-03"})
+	status, body := c.do("PUT", "/api/machines/3", teacher, request("hostname", "PC-03"))
 	if status != http.StatusBadRequest || errorCode(body) != "invalid_seat" {
 		t.Fatalf("hostname beyond seat count = %d / %s", status, errorCode(body))
 	}
 
-	status, body = c.do("PUT", "/api/machines/roster", teacher, map[string]any{"hostnames": []string{"A", "B", "C"}})
+	status, body = c.do("PUT", "/api/machines/roster", teacher, request("hostnames", []string{"A", "B", "C"}))
 	if status != http.StatusBadRequest || errorCode(body) != "invalid_roster" {
 		t.Fatalf("roster beyond seat count = %d / %s", status, errorCode(body))
 	}
@@ -1677,11 +1638,11 @@ func TestSeatCountCannotHideSeatedStudents(t *testing.T) {
 	teacher := c.loginTeacher()
 	c.registerOK(teacher, "Seated Student", "demo1234", 5)
 
-	status, body := c.do("PUT", "/api/classroom", teacher, map[string]any{"seatRows": 2, "seatColumns": 2})
+	status, body := c.do("PUT", "/api/classroom", teacher, request("seatRows", 2, "seatColumns", 2))
 	if status != http.StatusConflict || errorCode(body) != "seat_in_use" {
 		t.Fatalf("shrink below a seated student = %d / %s", status, errorCode(body))
 	}
-	if status, body := c.do("PUT", "/api/classroom", teacher, map[string]any{"seatRows": 1, "seatColumns": 5}); status != http.StatusOK {
+	if status, body := c.do("PUT", "/api/classroom", teacher, request("seatRows", 1, "seatColumns", 5)); status != http.StatusOK {
 		t.Fatalf("shrink to the occupied seat = %d: %v", status, body)
 	}
 }
@@ -1704,7 +1665,7 @@ func TestEventsAreRoleScoped(t *testing.T) {
 	defer resp.Body.Close()
 
 	c.registerOK(teacher, "Other Student", "demo1234", 8)
-	if code, body := c.do("PUT", "/api/classroom", teacher, map[string]any{"lessonTopic": "Scoped"}); code != http.StatusOK {
+	if code, body := c.do("PUT", "/api/classroom", teacher, request("lessonTopic", "Scoped")); code != http.StatusOK {
 		t.Fatalf("update classroom = %d: %v", code, body)
 	}
 
@@ -1725,32 +1686,31 @@ func TestClassSwitchClosesLiveActivities(t *testing.T) {
 	c := newClient(t)
 	teacher := c.loginTeacher()
 
-	code, body := c.do("POST", "/api/typing/articles", teacher, map[string]any{"title": "Live", "body": "abc", "language": "en"})
+	code, body := c.do("POST", "/api/typing/articles", teacher, request("title", "Live", "body", "abc", "language", "en"))
 	if code != http.StatusOK {
 		t.Fatalf("create article = %d: %v", code, body)
 	}
-	articleID := int64(body["id"].(float64))
-	code, body = c.do("POST", "/api/typing/sessions", teacher, map[string]any{"articleId": articleID, "mode": "fixed", "durationMinutes": 10})
+	articleID := body.integer("id")
+	code, body = c.do("POST", "/api/typing/sessions", teacher, request("articleId", articleID, "mode", "fixed", "durationMinutes", 10))
 	if code != http.StatusOK {
 		t.Fatalf("start typing = %d: %v", code, body)
 	}
-	firstID := int64(body["id"].(float64))
-	code, body = c.do("POST", "/api/typing/sessions", teacher, map[string]any{"articleId": articleID, "mode": "fixed", "durationMinutes": 10})
+	firstID := body.integer("id")
+	code, body = c.do("POST", "/api/typing/sessions", teacher, request("articleId", articleID, "mode", "fixed", "durationMinutes", 10))
 	if code != http.StatusOK {
 		t.Fatalf("restart typing = %d: %v", code, body)
 	}
-	secondID := int64(body["id"].(float64))
+	secondID := body.integer("id")
 
 	sessionEnded := func(id int64) bool {
 		code, body := c.do("GET", "/api/typing/sessions", teacher, nil)
 		if code != http.StatusOK {
 			t.Fatalf("list sessions = %d: %v", code, body)
 		}
-		for _, raw := range body["sessions"].([]any) {
-			item := raw.(map[string]any)
-			if int64(item["id"].(float64)) == id {
-				_, ended := item["endedAt"]
-				return ended
+		for _, raw := range body.objects("sessions") {
+			item := raw
+			if item.integer("id") == id {
+				return item.has("endedAt")
 			}
 		}
 		return false
@@ -1759,16 +1719,14 @@ func TestClassSwitchClosesLiveActivities(t *testing.T) {
 		t.Fatalf("previous typing session was not closed when a new one started")
 	}
 
-	code, body = c.do("POST", "/api/quick-response", teacher, map[string]any{
-		"question": "Q", "options": []string{"A", "B"}, "correctIndex": 0, "durationSeconds": 60,
-	})
+	code, body = c.do("POST", "/api/quick-response", teacher, request("question", "Q", "options", []string{"A", "B"}, "correctIndex", 0, "durationSeconds", 60))
 	if code != http.StatusOK {
 		t.Fatalf("start quick response = %d: %v", code, body)
 	}
-	if code, body := c.do("PUT", "/api/classroom", teacher, map[string]any{"className": "Class 02"}); code != http.StatusOK {
+	if code, body := c.do("PUT", "/api/classroom", teacher, request("className", "Class 02")); code != http.StatusOK {
 		t.Fatalf("switch class = %d: %v", code, body)
 	}
-	if code, body := c.do("PUT", "/api/classroom", teacher, map[string]any{"className": "Class 01"}); code != http.StatusOK {
+	if code, body := c.do("PUT", "/api/classroom", teacher, request("className", "Class 01")); code != http.StatusOK {
 		t.Fatalf("switch back = %d: %v", code, body)
 	}
 
@@ -1776,8 +1734,8 @@ func TestClassSwitchClosesLiveActivities(t *testing.T) {
 		t.Fatalf("typing session stayed live after the class switched")
 	}
 	code, body = c.do("GET", "/api/quick-response", teacher, nil)
-	response, _ := body["response"].(map[string]any)
-	if code != http.StatusOK || response == nil || response["status"] != "ended" {
+	response := body.objOrNil("response")
+	if code != http.StatusOK || response == nil || response.str("status") != "ended" {
 		t.Fatalf("quick response stayed live after the class switched = %d: %v", code, body)
 	}
 }
@@ -1786,15 +1744,15 @@ func TestReleaseStudentSession(t *testing.T) {
 	c := newClient(t)
 	teacher := c.loginTeacher()
 	studentToken, body := c.registerOK(teacher, "Stuck Student", "demo1234", 9)
-	studentID := int64(body["user"].(map[string]any)["id"].(float64))
+	studentID := body.obj("user").integer("id")
 
 	code, snap := c.do("GET", "/api/classroom", teacher, nil)
-	if code != http.StatusOK || listLen(snap["presence"]) != 1 {
-		t.Fatalf("presence before release = %d: %v", code, snap["presence"])
+	if code != http.StatusOK || snap.arrayLen("presence") != 1 {
+		t.Fatalf("presence before release = %d: %v", code, snap.value("presence"))
 	}
 	code, snap = c.do("DELETE", fmt.Sprintf("/api/students/%d/session", studentID), teacher, nil)
-	if code != http.StatusOK || listLen(snap["presence"]) != 0 {
-		t.Fatalf("release = %d: %v", code, snap["presence"])
+	if code != http.StatusOK || (snap.has("presence") && snap.arrayLen("presence") != 0) {
+		t.Fatalf("release = %d: %v", code, snap.value("presence"))
 	}
 	if code, _ := c.do("GET", "/api/me", studentToken, nil); code != http.StatusUnauthorized {
 		t.Fatalf("released student session = %d", code)
@@ -1816,25 +1774,25 @@ func TestTeacherPasswordChange(t *testing.T) {
 	c := newClient(t)
 	teacher := c.loginTeacher()
 
-	code, body := c.do("PUT", "/api/auth/password", teacher, map[string]any{"currentPassword": "wrong", "newPassword": "new-secret"})
+	code, body := c.do("PUT", "/api/auth/password", teacher, request("currentPassword", "wrong", "newPassword", "new-secret"))
 	if code != http.StatusUnauthorized || errorCode(body) != "invalid_current_password" {
 		t.Fatalf("wrong current password = %d / %s", code, errorCode(body))
 	}
-	code, body = c.do("PUT", "/api/auth/password", teacher, map[string]any{"currentPassword": "los666", "newPassword": "short"})
+	code, body = c.do("PUT", "/api/auth/password", teacher, request("currentPassword", "los666", "newPassword", "short"))
 	if code != http.StatusBadRequest || errorCode(body) != "weak_new_password" {
 		t.Fatalf("weak new password = %d / %s", code, errorCode(body))
 	}
-	code, body = c.do("PUT", "/api/auth/password", teacher, map[string]any{"currentPassword": "los666", "newPassword": "new-secret"})
+	code, body = c.do("PUT", "/api/auth/password", teacher, request("currentPassword", "los666", "newPassword", "new-secret"))
 	if code != http.StatusOK {
 		t.Fatalf("change password = %d: %v", code, body)
 	}
 	if code, _ := c.do("GET", "/api/me", teacher, nil); code != http.StatusOK {
 		t.Fatalf("current session did not survive the change")
 	}
-	if code, _ := c.do("POST", "/api/auth/login", "", map[string]any{"role": "teacher", "username": "teacher", "password": "los666"}); code != http.StatusUnauthorized {
+	if code, _ := c.do("POST", "/api/auth/login", "", request("role", "teacher", "username", "teacher", "password", "los666")); code != http.StatusUnauthorized {
 		t.Fatalf("old password still works = %d", code)
 	}
-	if code, _ := c.do("POST", "/api/auth/login", "", map[string]any{"role": "teacher", "username": "teacher", "password": "new-secret"}); code != http.StatusOK {
+	if code, _ := c.do("POST", "/api/auth/login", "", request("role", "teacher", "username", "teacher", "password", "new-secret")); code != http.StatusOK {
 		t.Fatalf("new password does not work = %d", code)
 	}
 }
@@ -1844,15 +1802,15 @@ func TestStudentPasswordChange(t *testing.T) {
 	teacher := c.loginTeacher()
 	studentToken, _ := c.registerOK(teacher, "Password Student", "demo1234", 4)
 
-	code, body := c.do("PUT", "/api/auth/password", studentToken, map[string]any{"currentPassword": "wrong", "newPassword": "new-secret"})
+	code, body := c.do("PUT", "/api/auth/password", studentToken, request("currentPassword", "wrong", "newPassword", "new-secret"))
 	if code != http.StatusUnauthorized || errorCode(body) != "invalid_current_password" {
 		t.Fatalf("wrong current password = %d / %s", code, errorCode(body))
 	}
-	code, body = c.do("PUT", "/api/auth/password", studentToken, map[string]any{"currentPassword": "demo1234", "newSecret": "new-secret"})
+	code, body = c.do("PUT", "/api/auth/password", studentToken, request("currentPassword", "demo1234", "newSecret", "new-secret"))
 	if code != http.StatusBadRequest {
 		t.Fatalf("unknown field = %d: %v", code, body)
 	}
-	code, body = c.do("PUT", "/api/auth/password", studentToken, map[string]any{"currentPassword": "demo1234", "newPassword": "new-secret"})
+	code, body = c.do("PUT", "/api/auth/password", studentToken, request("currentPassword", "demo1234", "newPassword", "new-secret"))
 	if code != http.StatusOK {
 		t.Fatalf("change student password = %d: %v", code, body)
 	}
@@ -1873,24 +1831,24 @@ func TestBulkHostnameSwap(t *testing.T) {
 	c.setHostname(teacher, 1, "PC-A")
 	c.setHostname(teacher, 2, "PC-B")
 
-	status, body := c.do("PUT", "/api/machines/roster", teacher, map[string]any{"hostnames": []string{"PC-B", "PC-A"}})
+	status, body := c.do("PUT", "/api/machines/roster", teacher, request("hostnames", []string{"PC-B", "PC-A"}))
 	if status != http.StatusOK {
 		t.Fatalf("swap roster = %d: %v", status, body)
 	}
 	_, body = c.do("GET", "/api/machines", teacher, nil)
-	machines := body["machines"].([]any)
-	if machines[0].(map[string]any)["hostname"] != "PC-B" || machines[1].(map[string]any)["hostname"] != "PC-A" {
+	machines := body.objects("machines")
+	if machines[0].str("hostname") != "PC-B" || machines[1].str("hostname") != "PC-A" {
 		t.Fatalf("swapped machines = %v", machines[:2])
 	}
 
 	c.setHostname(teacher, 3, "PC-C")
-	status, body = c.do("PUT", "/api/machines/roster", teacher, map[string]any{"hostnames": []string{"PC-C", "PC-D"}})
+	status, body = c.do("PUT", "/api/machines/roster", teacher, request("hostnames", []string{"PC-C", "PC-D"}))
 	if status != http.StatusConflict || errorCode(body) != "hostname_taken" {
 		t.Fatalf("roster conflict = %d / %s", status, errorCode(body))
 	}
 	_, body = c.do("GET", "/api/machines", teacher, nil)
-	if body["machines"].([]any)[0].(map[string]any)["hostname"] != "PC-B" {
-		t.Fatalf("failed roster was not rolled back: %v", body["machines"].([]any)[0])
+	if body.objects("machines")[0].str("hostname") != "PC-B" {
+		t.Fatalf("failed roster was not rolled back: %v", body.value("machines"))
 	}
 }
 
@@ -1898,26 +1856,26 @@ func TestStudentDirectoryAndHistory(t *testing.T) {
 	c := newClient(t)
 	teacher := c.loginTeacher()
 	studentToken, registered := c.registerOK(teacher, "Student 01", "demo1234", 1)
-	user := registered["user"].(map[string]any)
-	studentID := int64(user["id"].(float64))
+	user := registered.obj("user")
+	studentID := user.integer("id")
 
 	code, body := c.do("GET", "/api/students", teacher, nil)
-	if code != http.StatusOK || listLen(body["students"]) != 1 {
+	if code != http.StatusOK || body.arrayLen("students") != 1 {
 		t.Fatalf("current class students = %d: %v", code, body)
 	}
-	first := body["students"].([]any)[0].(map[string]any)
-	if first["points"] == nil || first["status"] == nil || first["lastSeenAt"] == nil {
+	first := body.objects("students")[0]
+	if first.isNull("points") || first.isNull("status") || first.isNull("lastSeenAt") {
 		t.Fatalf("student roster fields = %v", first)
 	}
 
-	code, body = c.do("POST", "/api/classes", teacher, map[string]any{"name": "Class 09"})
+	code, body = c.do("POST", "/api/classes", teacher, request("name", "Class 09"))
 	if code != http.StatusOK {
 		t.Fatalf("create class = %d: %v", code, body)
 	}
-	otherClass := int64(body["id"].(float64))
+	otherClass := body.integer("id")
 
 	code, body = c.do("GET", fmt.Sprintf("/api/students?classId=%d", otherClass), teacher, nil)
-	if code != http.StatusOK || listLen(body["students"]) != 0 {
+	if code != http.StatusOK || body.arrayLen("students") != 0 {
 		t.Fatalf("other class students = %d: %v", code, body)
 	}
 
@@ -1935,20 +1893,19 @@ func TestStudentDirectoryAndHistory(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("student history = %d: %v", code, body)
 	}
-	student := body["student"].(map[string]any)
-	if student["name"] != "Student 01" || student["className"] != "Class 01" {
+	student := body.obj("student")
+	if student.str("name") != "Student 01" || student.str("className") != "Class 01" {
 		t.Fatalf("history student = %v", student)
 	}
-	if body["session"] == nil {
-		t.Fatalf("history session = %v", body["session"])
+	if body.isNull("session") {
+		t.Fatalf("history session = %v", body.value("session"))
 	}
-	if body["mute"] != nil {
-		t.Fatalf("history mute = %v", body["mute"])
+	if !body.isNull("mute") {
+		t.Fatalf("history mute = %v", body.value("mute"))
 	}
 	for _, key := range []string{"guides", "quizzes", "typing"} {
-		items, ok := body[key].([]any)
-		if !ok || len(items) != 0 {
-			t.Fatalf("history %s = %v", key, body[key])
+		if body.arrayLen(key) != 0 {
+			t.Fatalf("history %s = %v", key, body.value(key))
 		}
 	}
 

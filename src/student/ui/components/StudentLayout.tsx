@@ -21,7 +21,7 @@ export default function StudentLayout() {
   const reset = useStudentStore((s) => s.reset);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const workspace = WORKSPACE.some((prefix) => location.pathname.startsWith(prefix));
-  const displayName = user.name || 'Student';
+  const displayName = user.name || t('ui.common.student');
 
   useStudentEvents(true);
   useEffect(() => { loadQuickResponse(); }, []);
@@ -46,13 +46,13 @@ export default function StudentLayout() {
         <header className="topbar">
           <div className="topbar-left">
             <span className="student-avatar">
-              {avatar ? <img src={avatar} alt="" /> : displayName === 'Student' ? 'S' : displayName.slice(0, 1).toUpperCase()}
+              {avatar ? <img src={avatar} alt="" /> : <UserIcon width={15} height={15} />}
             </span>
             <span className="student-name">{displayName}</span>
           </div>
           <div className="topbar-right">
             <span className="class-pill">
-              <GridIcon width={15} height={15} />
+              <GridIcon width={14} height={14} />
               <span>{loggedIn ? user.cls || 'LessonOnSide' : 'LessonOnSide'}</span>
             </span>
           </div>
@@ -62,24 +62,39 @@ export default function StudentLayout() {
       {!workspace ? (
         <div className="shell">
           <nav className="rail" aria-label={t('ui.common.mainNav')}>
-            <div className="rail-group">
-              <Tooltip title={t('ui.common.home')} placement="right">
-                <NavLink to="/home" className={({ isActive }) => `rail-btn${isActive ? ' active' : ''}`} aria-label={t('ui.common.home')}><GridIcon /></NavLink>
-              </Tooltip>
-              <Tooltip title={t('ui.common.homework')} placement="right">
-                <NavLink to="/homework" className={({ isActive }) => `rail-btn${isActive ? ' active' : ''}`} aria-label={t('ui.common.homework')}><HomeworkIcon /></NavLink>
-              </Tooltip>
-              <Tooltip title={t('ui.common.profile')} placement="right">
-                <NavLink to="/profile" className={({ isActive }) => `rail-btn${isActive ? ' active' : ''}`} aria-label={t('ui.common.profile')}><UserIcon /></NavLink>
-              </Tooltip>
+            <div className="rail-brand">
+              <span className="rail-brand-text">LessonOnSide</span>
             </div>
-            <div className="rail-group">
-              <Tooltip title={t('ui.common.settings')} placement="right">
-                <button className="rail-btn plain" type="button" onClick={() => setSettingsOpen(true)} aria-label={t('ui.common.settings')}><GearIcon /></button>
-              </Tooltip>
-              <Tooltip title={t('ui.common.logOut')} placement="right">
-                <button className="rail-btn plain" type="button" onClick={logout} aria-label={t('ui.common.logOut')}><LogoutIcon /></button>
-              </Tooltip>
+            <div className="rail-scroll">
+              <div className="rail-group">
+                <Tooltip title={t('ui.common.home')} placement="right">
+                  <NavLink to="/home" className={({ isActive }) => `rail-btn${isActive ? ' active' : ''}`} aria-label={t('ui.common.home')}>
+                    <GridIcon /><span className="rail-label">{t('ui.common.home')}</span>
+                  </NavLink>
+                </Tooltip>
+                <Tooltip title={t('ui.common.homework')} placement="right">
+                  <NavLink to="/homework" className={({ isActive }) => `rail-btn${isActive ? ' active' : ''}`} aria-label={t('ui.common.homework')}>
+                    <HomeworkIcon /><span className="rail-label">{t('ui.common.homework')}</span>
+                  </NavLink>
+                </Tooltip>
+                <Tooltip title={t('ui.common.profile')} placement="right">
+                  <NavLink to="/profile" className={({ isActive }) => `rail-btn${isActive ? ' active' : ''}`} aria-label={t('ui.common.profile')}>
+                    <UserIcon /><span className="rail-label">{t('ui.common.profile')}</span>
+                  </NavLink>
+                </Tooltip>
+              </div>
+              <div className="rail-group rail-foot">
+                <Tooltip title={t('ui.common.settings')} placement="right">
+                  <button className="rail-btn plain" type="button" onClick={() => setSettingsOpen(true)} aria-label={t('ui.common.settings')}>
+                    <GearIcon /><span className="rail-label">{t('ui.common.settings')}</span>
+                  </button>
+                </Tooltip>
+                <Tooltip title={t('ui.common.logOut')} placement="right">
+                  <button className="rail-btn plain" type="button" onClick={logout} aria-label={t('ui.common.logOut')}>
+                    <LogoutIcon /><span className="rail-label">{t('ui.common.logOut')}</span>
+                  </button>
+                </Tooltip>
+              </div>
             </div>
           </nav>
           <main className="main">

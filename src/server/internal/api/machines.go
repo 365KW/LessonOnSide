@@ -18,6 +18,45 @@ type machineLookup struct {
 	Fingerprint string
 }
 
+type machineFingerprintChangedEvent struct {
+	Seat               int  `json:"seat"`
+	FingerprintChanged bool `json:"fingerprintChanged"`
+}
+
+type machineHostnameEvent struct {
+	Seat     int    `json:"seat"`
+	Hostname string `json:"hostname"`
+}
+
+type machineHostnameResponse struct {
+	OK       bool   `json:"ok"`
+	Seat     int    `json:"seat"`
+	Hostname string `json:"hostname"`
+}
+
+type machineRosterEvent struct {
+	Roster bool `json:"roster"`
+}
+
+type machineBulkResponse struct {
+	OK    bool `json:"ok"`
+	Count int  `json:"count"`
+}
+
+type machineFingerprintResetEvent struct {
+	Seat             int  `json:"seat"`
+	FingerprintReset bool `json:"fingerprintReset"`
+}
+
+type machineSeatResponse struct {
+	OK   bool `json:"ok"`
+	Seat int  `json:"seat"`
+}
+
+type machinesResponse struct {
+	Machines []machineIdentityInfo `json:"machines"`
+}
+
 func (s *Server) ensureSeatRows(ctx context.Context, count int) error {
 	if count < 1 {
 		return nil
@@ -111,8 +150,8 @@ func (s *Server) verifyMachine(ctx context.Context, hostname, fingerprint string
 			return machineLookup{}, "", "", err
 		}
 		m.Fingerprint = fingerprint
-		s.publish(ctx, "machine.updated", map[string]any{
-			"seat": m.Seat, "fingerprintChanged": true,
+		s.publish(ctx, "machine.updated", machineFingerprintChangedEvent{
+			Seat: m.Seat, FingerprintChanged: true,
 		})
 	case !strings.EqualFold(m.Fingerprint, fingerprint):
 		knownOld := false
@@ -137,8 +176,8 @@ func (s *Server) verifyMachine(ctx context.Context, hostname, fingerprint string
 			return machineLookup{}, "", "", err
 		}
 		m.Fingerprint = fingerprint
-		s.publish(ctx, "machine.updated", map[string]any{
-			"seat": m.Seat, "fingerprintChanged": true,
+		s.publish(ctx, "machine.updated", machineFingerprintChangedEvent{
+			Seat: m.Seat, FingerprintChanged: true,
 		})
 	default:
 		_, _ = s.db.ExecContext(ctx,
@@ -215,8 +254,8 @@ func (s *Server) handleSetMachineHostname(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusInternalServerError, "internal_error", "Could not save the computer name.")
 		return
 	}
-	s.publish(r.Context(), "machine.updated", map[string]any{"seat": seat, "hostname": hostname})
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "seat": seat, "hostname": hostname})
+	s.publish(r.Context(), "machine.updated", machineHostnameEvent{Seat: seat, Hostname: hostname})
+	writeJSON(w, http.StatusOK, machineHostnameResponse{OK: true, Seat: seat, Hostname: hostname})
 }
 
 func (s *Server) handleBulkMachineHostnames(w http.ResponseWriter, r *http.Request, sess session) {
@@ -296,8 +335,8 @@ func (s *Server) handleBulkMachineHostnames(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusInternalServerError, "internal_error", "Could not save the computer roster.")
 		return
 	}
-	s.publish(r.Context(), "machine.updated", map[string]any{"roster": true})
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "count": len(req.Hostnames)})
+	s.publish(r.Context(), "machine.updated", machineRosterEvent{Roster: true})
+	writeJSON(w, http.StatusOK, machineBulkResponse{OK: true, Count: len(req.Hostnames)})
 }
 
 func (s *Server) handleResetMachineFingerprint(w http.ResponseWriter, r *http.Request, sess session) {
@@ -326,8 +365,8 @@ func (s *Server) handleResetMachineFingerprint(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusNotFound, "seat_not_found", "Seat not found.")
 		return
 	}
-	s.publish(r.Context(), "machine.updated", map[string]any{"seat": seat, "fingerprintReset": true})
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "seat": seat})
+	s.publish(r.Context(), "machine.updated", machineFingerprintResetEvent{Seat: seat, FingerprintReset: true})
+	writeJSON(w, http.StatusOK, machineSeatResponse{OK: true, Seat: seat})
 }
 
 type machineIdentityInfo struct {
@@ -368,7 +407,7 @@ func (s *Server) handleMachines(w http.ResponseWriter, r *http.Request, sess ses
 		writeError(w, http.StatusInternalServerError, "internal_error", "Could not load the machines.")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"machines": machines})
+	writeJSON(w, http.StatusOK, machinesResponse{Machines: machines})
 }
 
 func (s *Server) seatPath(ctx context.Context, w http.ResponseWriter, r *http.Request) (int, bool) {

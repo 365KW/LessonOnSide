@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { loadDraft, saveDraft } from '../../../shared/draft';
 import { apiMessage, errorMessage } from '../../../shared/errors';
 import { formatTime, pad } from '../../../shared/format';
+import { ArrowLeftIcon, BookIcon, CloseIcon } from '../../../shared/icons';
 import { useI18n } from '../../../shared/i18n';
 import type { GuideBlock, GuideResultRow } from '../../../shared/types';
 import { API } from '../api';
@@ -442,7 +443,7 @@ export default function GuidesPage() {
                     <div className="block-actions">
                       <Button size="small" disabled={index === 0} onClick={() => moveBlock(index, -1)} aria-label={t('ui.teacher.guides.moveUp')}>↑</Button>
                       <Button size="small" disabled={index === draft.blocks.length - 1} onClick={() => moveBlock(index, 1)} aria-label={t('ui.teacher.guides.moveDown')}>↓</Button>
-                      <Button size="small" danger onClick={() => removeBlock(index)} aria-label={t('ui.teacher.guides.removeBlock')}>×</Button>
+                      <Button size="small" danger onClick={() => removeBlock(index)} aria-label={t('ui.teacher.guides.removeBlock')}><CloseIcon width={13} height={13} /></Button>
                     </div>
                   ) : null}
                 </header>
@@ -507,7 +508,7 @@ export default function GuidesPage() {
     return (
       <section className="page active">
         <header className="guide-editor-bar">
-          <Button type="link" onClick={() => setDraft(null)}>← {t('ui.teacher.guides.allGuides')}</Button>
+          <Button type="link" onClick={() => setDraft(null)}><ArrowLeftIcon width={14} height={14} style={{ verticalAlign: '-2px', marginRight: 4 }} />{t('ui.teacher.guides.allGuides')}</Button>
           <div className="guide-editor-meta">
             <Tag {...(draft.status === 'archived' ? { color: 'green' } : {})}>{t(STATUS_LABEL[draft.status] || 'ui.common.draft')}</Tag>
             {readonly ? <Button onClick={() => clone(draft.id)}>{t('ui.teacher.guides.cloneAsDraft')}</Button> : null}
@@ -580,7 +581,7 @@ export default function GuidesPage() {
           <div className="doc-head"><span /><span>{t('ui.common.guide')}</span><span>{t('ui.common.status')}</span><span>{t('ui.common.updated')}</span><span>{t('ui.common.actions')}</span></div>
           {rows.map((guide) => (
             <div className="doc-row" key={guide.id}>
-              <span className="doc-icon">{t('ui.common.guide')}</span>
+              <span className="doc-icon" aria-hidden="true"><BookIcon width={15} height={15} /></span>
               <div className="doc-main">
                 <strong>{guide.title}</strong>
                 <span>{t('ui.teacher.guides.blockCount', guide.blockCount, guide.version)}</span>

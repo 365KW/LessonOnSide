@@ -41,9 +41,57 @@ type publishGuideRequest struct {
 	StudentIDs []int64 `json:"studentIds"`
 }
 
+type guideAssignedEvent struct {
+	GuideID int64 `json:"guideId"`
+	ClassID int64 `json:"classId"`
+	Count   int   `json:"count"`
+}
+
+type guideAssignResponse struct {
+	OK          bool `json:"ok"`
+	Assignments int  `json:"assignments"`
+}
+
+type guideSubmittedEvent struct {
+	AssignmentID int64 `json:"assignmentId"`
+	StudentID    int64 `json:"studentId"`
+}
+
+type guideSubmittedResponse struct {
+	OK          bool   `json:"ok"`
+	SubmittedAt string `json:"submittedAt"`
+}
+
+type guideAnswerResponse struct {
+	Correct    bool `json:"correct"`
+	BlockIndex int  `json:"blockIndex"`
+	Completed  bool `json:"completed"`
+}
+
 type guideAnswerRequest struct {
 	BlockIndex int             `json:"blockIndex"`
 	Answer     json.RawMessage `json:"answer"`
+}
+
+type guideListResponse struct {
+	Guides []guideListItem `json:"guides"`
+}
+
+type guideResultListResponse struct {
+	Results []guideResultItem `json:"results"`
+}
+
+type guideAssignmentListResponse struct {
+	Guides []guideAssignmentItem `json:"guides"`
+}
+
+type guideAssignmentDetail struct {
+	ID          int64                        `json:"id"`
+	Title       string                       `json:"title"`
+	Blocks      []map[string]json.RawMessage `json:"blocks"`
+	BlockIndex  int                          `json:"blockIndex"`
+	Completed   bool                         `json:"completed"`
+	SubmittedAt string                       `json:"submittedAt"`
 }
 
 type guideAssignmentItem struct {
@@ -60,7 +108,7 @@ func validateGuideBlocks(raw json.RawMessage) error {
 	if len(raw) == 0 || len(raw) > maxBlocksJSON {
 		return errors.New("blocks are required and must be under 1 MB")
 	}
-	var blocks []map[string]any
+	var blocks []map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &blocks); err != nil {
 		return errors.New("blocks must be a JSON array")
 	}
@@ -68,23 +116,23 @@ func validateGuideBlocks(raw json.RawMessage) error {
 		return errors.New("guides need 1 to 200 blocks")
 	}
 	for index, block := range blocks {
-		kind, _ := block["kind"].(string)
+		kind, _ := rawJSONString(block["kind"])
 		switch kind {
 		case "text", "html", "fill", "choice":
 		default:
 			return fmt.Errorf("block %d has an invalid kind", index+1)
 		}
 		if kind == "fill" {
-			if answer, _ := block["answer"].(string); strings.TrimSpace(answer) == "" {
+			if answer, _ := rawJSONString(block["answer"]); strings.TrimSpace(answer) == "" {
 				return fmt.Errorf("block %d needs an answer", index+1)
 			}
 		}
 		if kind == "choice" {
-			options, _ := block["options"].([]any)
+			options, _ := rawJSONArray(block["options"])
 			if len(options) < 2 {
 				return fmt.Errorf("block %d needs at least two options", index+1)
 			}
-			correct, ok := block["correct"].(float64)
+			correct, ok := rawJSONFloat(block["correct"])
 			if !ok || correct != float64(int(correct)) || int(correct) < 0 || int(correct) >= len(options) {
 				return fmt.Errorf("block %d needs a valid correct option", index+1)
 			}
@@ -93,8 +141,8 @@ func validateGuideBlocks(raw json.RawMessage) error {
 	return nil
 }
 
-func publicBlocks(raw []byte) ([]map[string]any, error) {
-	var blocks []map[string]any
+func publicBlocks(raw []byte) ([]map[string]json.RawMessage, error) {
+	var blocks []map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &blocks); err != nil {
 		return nil, err
 	}
@@ -151,7 +199,7 @@ func (s *Server) handleGuides(w http.ResponseWriter, r *http.Request, sess sessi
 			writeError(w, http.StatusInternalServerError, "internal_error", "Could not load guides.")
 			return
 		}
-		var parsed []any
+		var parsed []json.RawMessage
 		if json.Unmarshal(blocks, &parsed) == nil {
 			item.BlockCount = len(parsed)
 		}
@@ -162,7 +210,7 @@ func (s *Server) handleGuides(w http.ResponseWriter, r *http.Request, sess sessi
 		writeError(w, http.StatusInternalServerError, "internal_error", "Could not load guides.")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"guides": list})
+	writeJSON(w, http.StatusOK, guideListResponse{Guides: list})
 }
 
 func (s *Server) handleCreateGuide(w http.ResponseWriter, r *http.Request, sess session) {
@@ -254,7 +302,7 @@ func (s *Server) handleGuideResults(w http.ResponseWriter, r *http.Request, sess
 			return
 		}
 		item.Completed = completed == 1
-		var blocks []any
+		var blocks []json.RawMessage
 		_ = json.Unmarshal(snapshot, &blocks)
 		item.BlockCount = len(blocks)
 		list = append(list, item)
@@ -263,7 +311,7 @@ func (s *Server) handleGuideResults(w http.ResponseWriter, r *http.Request, sess
 		writeError(w, http.StatusInternalServerError, "internal_error", "Could not load results.")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"results": list})
+	writeJSON(w, http.StatusOK, guideResultListResponse{Results: list})
 }
 
 func (s *Server) handleGuide(w http.ResponseWriter, r *http.Request, sess session) {
@@ -301,7 +349,7 @@ func (s *Server) handleGuide(w http.ResponseWriter, r *http.Request, sess sessio
 			writeError(w, http.StatusNotFound, "guide_not_found", "Guide not found.")
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "id": id})
+		writeJSON(w, http.StatusOK, okIDResponse{OK: true, ID: id})
 	default:
 		writeError(w, http.StatusMethodNotAllowed, "method_not_allowed", "Method not allowed.")
 	}
@@ -482,10 +530,10 @@ func (s *Server) handlePublishGuide(w http.ResponseWriter, r *http.Request, sess
 		return
 	}
 
-	s.publish(r.Context(), "guide.assigned", map[string]any{
-		"guideId": guide.ID, "classId": state.Class.ID, "count": count,
+	s.publish(r.Context(), "guide.assigned", guideAssignedEvent{
+		GuideID: guide.ID, ClassID: state.Class.ID, Count: count,
 	})
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "assignments": count})
+	writeJSON(w, http.StatusOK, guideAssignResponse{OK: true, Assignments: count})
 }
 
 func (s *Server) sessionClassID(ctx context.Context, sess session) int64 {
@@ -568,7 +616,7 @@ func (s *Server) listStudentGuides(w http.ResponseWriter, r *http.Request, sess 
 			writeError(w, http.StatusInternalServerError, "internal_error", "Could not load guides.")
 			return
 		}
-		var blocks []any
+		var blocks []json.RawMessage
 		if json.Unmarshal(snapshot, &blocks) == nil {
 			item.BlockCount = len(blocks)
 		}
@@ -580,7 +628,7 @@ func (s *Server) listStudentGuides(w http.ResponseWriter, r *http.Request, sess 
 		writeError(w, http.StatusInternalServerError, "internal_error", "Could not load guides.")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"guides": list})
+	writeJSON(w, http.StatusOK, guideAssignmentListResponse{Guides: list})
 }
 
 func (s *Server) handleGuideAssignment(w http.ResponseWriter, r *http.Request, sess session) {
@@ -614,13 +662,13 @@ func (s *Server) handleGuideAssignment(w http.ResponseWriter, r *http.Request, s
 		writeError(w, http.StatusInternalServerError, "internal_error", "Could not load the guide.")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"id":          id,
-		"title":       title,
-		"blocks":      blocks,
-		"blockIndex":  blockIndex,
-		"completed":   completed,
-		"submittedAt": submittedAt,
+	writeJSON(w, http.StatusOK, guideAssignmentDetail{
+		ID:          id,
+		Title:       title,
+		Blocks:      blocks,
+		BlockIndex:  blockIndex,
+		Completed:   completed,
+		SubmittedAt: submittedAt,
 	})
 }
 
@@ -673,7 +721,7 @@ func (s *Server) handleGuideAnswer(w http.ResponseWriter, r *http.Request, sess 
 		writeError(w, http.StatusConflict, "guide_completed", "This guide is already completed.")
 		return
 	}
-	var blocks []map[string]any
+	var blocks []map[string]json.RawMessage
 	if err := json.Unmarshal(snapshot, &blocks); err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", "Could not save the answer.")
 		return
@@ -688,9 +736,10 @@ func (s *Server) handleGuideAnswer(w http.ResponseWriter, r *http.Request, sess 
 	}
 
 	block := blocks[blockIndex]
+	kind, _ := rawJSONString(block["kind"])
 	correct := false
-	var stored any
-	switch block["kind"] {
+	var stored json.RawMessage
+	switch kind {
 	case "text", "html":
 		correct = true
 	case "fill":
@@ -699,18 +748,18 @@ func (s *Server) handleGuideAnswer(w http.ResponseWriter, r *http.Request, sess 
 		if runes := []rune(given); len(runes) > 2000 {
 			given = string(runes[:2000])
 		}
-		want, _ := block["answer"].(string)
+		want, _ := rawJSONString(block["answer"])
 		correct = strings.EqualFold(strings.TrimSpace(given), strings.TrimSpace(want))
-		stored = given
+		stored, _ = json.Marshal(given)
 	case "choice":
 		var given int
 		_ = json.Unmarshal(req.Answer, &given)
-		want, _ := block["correct"].(float64)
+		want, _ := rawJSONFloat(block["correct"])
 		correct = given == int(want)
-		stored = given
+		stored, _ = json.Marshal(given)
 	}
 
-	answerMap := map[string]any{}
+	answerMap := map[string]json.RawMessage{}
 	_ = json.Unmarshal(answers, &answerMap)
 	answerMap[strconv.Itoa(blockIndex)] = stored
 	answers, _ = json.Marshal(answerMap)
@@ -725,10 +774,10 @@ func (s *Server) handleGuideAnswer(w http.ResponseWriter, r *http.Request, sess 
 		writeError(w, http.StatusInternalServerError, "internal_error", "Could not save the answer.")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"correct":    correct,
-		"blockIndex": nextIndex,
-		"completed":  isComplete,
+	writeJSON(w, http.StatusOK, guideAnswerResponse{
+		Correct:    correct,
+		BlockIndex: nextIndex,
+		Completed:  isComplete,
 	})
 }
 
@@ -758,10 +807,10 @@ func (s *Server) handleGuideSubmit(w http.ResponseWriter, r *http.Request, sess 
 		return
 	}
 	if submittedAt != "" {
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "submittedAt": submittedAt})
+		writeJSON(w, http.StatusOK, guideSubmittedResponse{OK: true, SubmittedAt: submittedAt})
 		return
 	}
-	var blocks []any
+	var blocks []json.RawMessage
 	_ = json.Unmarshal(snapshot, &blocks)
 	if !completed && blockIndex < len(blocks) {
 		writeError(w, http.StatusConflict, "guide_not_finished", "Finish every block before submitting.")
@@ -779,8 +828,8 @@ func (s *Server) handleGuideSubmit(w http.ResponseWriter, r *http.Request, sess 
 		writeError(w, http.StatusInternalServerError, "internal_error", "Could not submit the guide.")
 		return
 	}
-	s.publish(r.Context(), "guide.submitted", map[string]any{
-		"assignmentId": id, "studentId": sess.StudentID,
+	s.publish(r.Context(), "guide.submitted", guideSubmittedEvent{
+		AssignmentID: id, StudentID: sess.StudentID,
 	})
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "submittedAt": stamp})
+	writeJSON(w, http.StatusOK, guideSubmittedResponse{OK: true, SubmittedAt: stamp})
 }

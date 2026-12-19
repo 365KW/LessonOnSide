@@ -1,7 +1,7 @@
 import { App as AntApp, Button, Empty, InputNumber, Select, Tabs, Tag } from 'antd';
 import { useEffect, useRef, useState } from 'react';
 import { apiMessage } from '../../../shared/errors';
-import { formatTime, downloadBlob } from '../../../shared/format';
+import { formatElapsed, formatTime, downloadBlob } from '../../../shared/format';
 import { useI18n } from '../../../shared/i18n';
 import type { TypingResultRow, TypingSessionConfig, TypingSessionInfo } from '../../../shared/types';
 import { API } from '../api';
@@ -212,7 +212,7 @@ export default function TypingPage() {
     const rows: (string | number)[][] = [
       [t('ui.common.student'), t('ui.common.status'), 'WPM', t('ui.common.correct'), t('ui.common.error'), t('ui.common.time')],
       ...records.map((result) => result.submitted
-        ? [result.studentName, t('ui.common.submitted'), result.wpm, result.correct, result.errors, Math.round((result.elapsedMs || 0) / 1000)]
+        ? [result.studentName, t('ui.common.submitted'), result.wpm, result.correct, result.errors, formatElapsed(result.elapsedMs)]
         : [result.studentName, t('ui.teacher.typing.notSubmitted'), '', '', '', ''])
     ];
     const csv = rows.map((row) => row.map(cell).join(',')).join('\r\n');
@@ -366,7 +366,7 @@ export default function TypingPage() {
                 <td className="num">{result.submitted ? result.wpm : '–'}</td>
                 <td className="num">{result.submitted ? result.correct : '–'}</td>
                 <td className="num">{result.submitted ? result.errors : '–'}</td>
-                <td className="num">{result.submitted ? `${Math.round((result.elapsedMs || 0) / 1000)}s` : '–'}</td>
+                <td className="num">{result.submitted ? formatElapsed(result.elapsedMs) : '–'}</td>
               </tr>
             ))}
             {!records.length ? <tr><td colSpan={7} className="hint">{t('ui.teacher.typing.noResults')}</td></tr> : null}

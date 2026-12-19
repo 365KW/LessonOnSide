@@ -57,12 +57,12 @@ type classroomSnapshot struct {
 }
 
 type classroomState struct {
-	Class           classInfo
-	SeatCount       int
-	SeatColumns     int
-	SeatRows        int
-	LessonTopic     string
-	UpdatedAt       string
+	Class       classInfo
+	SeatCount   int
+	SeatColumns int
+	SeatRows    int
+	LessonTopic string
+	UpdatedAt   string
 }
 
 func (s *Server) readSetting(ctx context.Context, key string, fallback int) int {
@@ -193,12 +193,12 @@ func (s *Server) snapshotFor(ctx context.Context, viewer session) (*classroomSna
 		return nil, err
 	}
 	snap := &classroomSnapshot{
-		Class:           st.Class,
-		SeatCount:       st.SeatCount,
-		SeatColumns:     st.SeatColumns,
-		SeatRows:        st.SeatRows,
-		LessonTopic:     st.LessonTopic,
-		UpdatedAt:       st.UpdatedAt,
+		Class:       st.Class,
+		SeatCount:   st.SeatCount,
+		SeatColumns: st.SeatColumns,
+		SeatRows:    st.SeatRows,
+		LessonTopic: st.LessonTopic,
+		UpdatedAt:   st.UpdatedAt,
 	}
 
 	if viewer.Role == "teacher" {
@@ -404,6 +404,24 @@ func (s *Server) studentSeat(ctx context.Context, studentID int64) (*seatInfo, e
 	return info, nil
 }
 
+type statusClass struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+}
+
+type statusResponse struct {
+	Class statusClass `json:"class"`
+}
+
+type classroomUpdatedEvent struct {
+	ClassID     int64  `json:"classId"`
+	ClassName   string `json:"className"`
+	LessonTopic string `json:"lessonTopic"`
+	SeatCount   int    `json:"seatCount"`
+	SeatColumns int    `json:"seatColumns"`
+	SeatRows    int    `json:"seatRows"`
+}
+
 func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	state, err := s.readClassroom(r.Context())
 	if err != nil {
@@ -411,10 +429,10 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal_error", "Could not read the classroom.")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"class": map[string]any{
-			"id":   state.Class.ID,
-			"name": state.Class.Name,
+	writeJSON(w, http.StatusOK, statusResponse{
+		Class: statusClass{
+			ID:   state.Class.ID,
+			Name: state.Class.Name,
 		},
 	})
 }
@@ -595,13 +613,13 @@ func (s *Server) handleUpdateClassroom(w http.ResponseWriter, r *http.Request, s
 		s.endLiveActivities(r.Context(), st.Class.ID)
 	}
 
-	s.publish(r.Context(), "classroom.updated", map[string]any{
-		"classId":      next.ID,
-		"className":    next.Name,
-		"lessonTopic":  st.LessonTopic,
-		"seatCount":    st.SeatCount,
-		"seatColumns":  st.SeatColumns,
-		"seatRows":     st.SeatRows,
+	s.publish(r.Context(), "classroom.updated", classroomUpdatedEvent{
+		ClassID:     next.ID,
+		ClassName:   next.Name,
+		LessonTopic: st.LessonTopic,
+		SeatCount:   st.SeatCount,
+		SeatColumns: st.SeatColumns,
+		SeatRows:    st.SeatRows,
 	})
 	s.respondClassroom(w, r, sess)
 }

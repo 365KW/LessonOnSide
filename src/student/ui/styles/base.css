@@ -1,59 +1,103 @@
-  :root{
-    --ink:#111;
-    --muted:#666;
-    --line:#111;
-    --soft:#f7f7f7;
-    --bg:#fff;
-  }
-  .boot-screen{min-height:100vh;display:grid;place-items:center;background:var(--bg)}
-  *{box-sizing:border-box}
-  html,body{height:100%}
-  body{
-    margin:0;
-    background:#fff;
-    color:var(--ink);
-    font:15px/1.5 "Inter", system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
-    overflow:hidden;
-  }
-  button,input{font:inherit;color:inherit}
-  button{background:#fff;border:1.5px solid var(--line);border-radius:6px;cursor:pointer}
-  button:hover{background:var(--ink);color:#fff}
-  button:focus-visible,input:focus-visible{outline:2px solid #111;outline-offset:2px}
-  .hidden{display:none!important}
+:root{
+  --ink:#1F2937;
+  --muted:#64748B;
+  --line:#D7DEE6;
+  --line-strong:#B8C4D0;
+  --soft:#F1F4F7;
+  --bg:#EDF1F5;
+  --surface:#FFFFFF;
+  --surface-2:#F7F9FB;
+  --forest:#1F5F99;
+  --forest-2:#174B7A;
+  --mint:#4C8FD1;
+  --mint-soft:#E8F2FB;
+  --coral:#C8553D;
+  --danger:#C0392B;
+  --danger-soft:#FDEDEB;
+  --amber:#B7791F;
+  --amber-soft:#FBF4E6;
+  --sky:#2F7DBF;
+  --sky-soft:#EAF3FB;
+  --success:#177A4C;
+  --shadow:0 4px 16px rgba(15,23,42,.08);
+  --shadow-sm:0 1px 2px rgba(15,23,42,.06);
+}
+.boot-screen{min-height:100vh;display:grid;place-items:center;background:var(--bg)}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{
+  margin:0;background:var(--bg);color:var(--ink);
+  font:13px/1.5 system-ui,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei","Noto Sans SC",sans-serif;
+  -webkit-font-smoothing:antialiased;
+  text-rendering:optimizeLegibility;
+  overflow:hidden;
+}
+button,input,select,textarea{font:inherit;color:inherit}
+button{
+  background:var(--surface);border:1px solid var(--line-strong);border-radius:4px;cursor:pointer;
+  transition:background .14s ease,border-color .14s ease,color .14s ease;
+}
+button:hover{background:var(--forest);border-color:var(--forest);color:#fff}
+button:disabled{cursor:not-allowed}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,a:focus-visible{outline:2px solid var(--sky);outline-offset:1px}
+::selection{background:var(--mint);color:#fff}
+::-webkit-scrollbar{width:10px;height:10px}
+::-webkit-scrollbar-thumb{background:#C3CCD6;border:3px solid transparent;background-clip:content-box;border-radius:6px}
+::-webkit-scrollbar-thumb:hover{background:#A8B4C0;border:3px solid transparent;background-clip:content-box}
+::-webkit-scrollbar-track{background:transparent}
+.hidden{display:none!important}
 
-  /* ---------- form controls ---------- */
-  .ant-input,.ant-input-outlined,.ant-input-affix-wrapper,.ant-input-number,.ant-picker,
-  .ant-select .ant-select-selector{
-    border:1.5px solid var(--line)!important;
-    border-radius:6px!important;
-    box-shadow:none!important;
-    background:#fff!important;
-  }
-  .ant-input-affix-wrapper>input.ant-input{border:0!important;border-radius:0!important;box-shadow:none!important;padding:0}
-  .ant-input:hover,.ant-input-affix-wrapper:hover,.ant-input-number:hover,.ant-picker:hover,
-  .ant-select:not(.ant-select-disabled):hover .ant-select-selector{
-    border-color:var(--line)!important;
-  }
-  .ant-input:focus,.ant-input-focused,.ant-input-affix-wrapper-focused,.ant-input-number-focused,.ant-picker-focused,
-  .ant-select-focused .ant-select-selector{
-    border-color:var(--line)!important;
-    box-shadow:0 0 0 1px var(--line)!important;
-  }
-  .ant-input::placeholder{color:#999}
-  .ant-select-disabled .ant-select-selector,.ant-input-disabled,.ant-input-number-disabled{
-    border-color:#ccc!important;
-    background:#fafafa!important;
-  }
-  .ant-btn-default{border:1.5px solid var(--line)!important;box-shadow:none!important}
-  .ant-btn-primary{box-shadow:none!important}
-.primary{background:var(--ink);color:#fff}
-.primary:hover{background:#333;color:#fff}
+.ant-input,.ant-input-outlined,.ant-input-affix-wrapper,.ant-input-number,.ant-picker,
+.ant-select .ant-select-selector{
+  border:1px solid var(--line-strong)!important;
+  border-radius:4px!important;
+  box-shadow:none!important;
+  background:var(--surface)!important;
+  font-size:13px!important;
+}
+.ant-input-affix-wrapper>input.ant-input{border:0!important;border-radius:0!important;box-shadow:none!important;padding:0;background:transparent!important}
+.ant-input:hover,.ant-input-affix-wrapper:hover,.ant-input-number:hover,.ant-picker:hover,
+.ant-select:not(.ant-select-disabled):hover .ant-select-selector{border-color:#8FA3B5!important}
+.ant-input:focus,.ant-input-focused,.ant-input-affix-wrapper-focused,.ant-input-number-focused,.ant-picker-focused,
+.ant-select-focused .ant-select-selector{border-color:var(--forest)!important;box-shadow:0 0 0 2px rgba(76,143,209,.25)!important}
+.ant-input::placeholder{color:#94A3B8}
+.ant-select-disabled .ant-select-selector,.ant-input-disabled,.ant-input-number-disabled{
+  border-color:var(--line)!important;background:var(--soft)!important;
+}
+.ant-btn{border-radius:4px!important;box-shadow:none!important;font-size:13px!important}
+.ant-btn-sm{height:26px!important;padding:2px 9px!important;font-size:12px!important}
+.ant-btn-default{border-color:var(--line-strong)!important;color:var(--ink)!important;background:var(--surface)!important}
+.ant-btn-default:not(:disabled):hover{border-color:var(--forest)!important;color:var(--forest)!important;background:var(--mint-soft)!important}
+.ant-btn-primary{background:var(--forest)!important;border-color:var(--forest)!important;color:#fff!important}
+.ant-btn-primary:not(:disabled):hover{background:var(--forest-2)!important;border-color:var(--forest-2)!important}
+.ant-btn-primary:disabled{background:#B9C4CE!important;border-color:#B9C4CE!important}
+.ant-btn-link{color:var(--forest)!important}
+.ant-tag{border-radius:3px!important;padding-inline:6px!important;font-size:11px!important;line-height:18px!important;margin-inline-end:0!important}
+.ant-tag-green{color:var(--success)!important;background:#EBF7F1!important;border-color:#B7E2CE!important}
+.ant-modal .ant-modal-content{border-radius:8px!important;padding:18px!important;background:var(--surface)!important;box-shadow:0 12px 36px rgba(15,23,42,.18)!important}
+.ant-modal .ant-modal-header{background:transparent!important;margin-bottom:12px!important}
+.ant-modal .ant-modal-title{font-size:15px!important;font-weight:700!important}
+.ant-modal-mask{background:rgba(15,23,42,.35)!important}
+.ant-drawer .ant-drawer-content{background:var(--surface)!important}
+.ant-tabs .ant-tabs-tab{font-weight:600;font-size:13px;padding:7px 10px!important}
+.ant-tabs .ant-tabs-nav{margin-bottom:12px!important}
+.ant-tabs .ant-tabs-nav::before{border-bottom-color:var(--line)!important}
+.ant-empty-description{color:var(--muted)!important}
+.ant-table{background:transparent!important}
+.ant-table-thead>tr>th{background:var(--soft)!important;color:var(--muted)!important;font-size:11px!important;font-weight:700!important;letter-spacing:.04em!important;text-transform:uppercase}
+.ant-collapse{background:transparent!important}
+.ant-message .ant-message-notice-content{border-radius:4px!important;font-size:13px!important}
+.ant-tooltip .ant-tooltip-inner{font-size:12px!important}
 
-.attachment-card{display:inline-flex;align-items:center;gap:8px;max-width:100%;padding:6px 9px;border:1.5px solid var(--line);border-radius:6px;background:#fff;color:inherit;text-align:left;font:inherit}
+.primary{background:var(--forest);color:#fff}
+.primary:hover{background:var(--forest-2);color:#fff}
+.muted{color:var(--muted)}
+
+.attachment-card{display:inline-flex;align-items:center;gap:7px;max-width:100%;padding:5px 8px;border:1px solid var(--line);border-radius:4px;background:var(--surface);color:inherit;text-align:left;font:inherit}
 button.attachment-card{cursor:pointer}
-button.attachment-card:hover{background:var(--soft);color:inherit}
-.attachment-card.compact{padding:5px 8px;margin-top:5px}
-.attachment-icon{flex:none}
-.attachment-main{display:flex;flex-direction:column;min-width:0;gap:2px}
+button.attachment-card:hover{background:var(--mint-soft);border-color:var(--forest);color:var(--forest)}
+.attachment-card.compact{padding:4px 7px;margin-top:5px}
+.attachment-icon{flex:none;color:var(--forest)}
+.attachment-main{display:flex;flex-direction:column;min-width:0;gap:1px}
 .attachment-name{font-size:12px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:220px}
 .attachment-meta{font-size:10px;color:var(--muted)}

@@ -21,6 +21,16 @@ type updateClassRequest struct {
 	Room  *string `json:"room"`
 }
 
+type classCreatedEvent struct {
+	ClassesChanged bool   `json:"classesChanged"`
+	ClassName      string `json:"className"`
+}
+
+type classUpdatedEvent struct {
+	ClassID   int64  `json:"classId"`
+	ClassName string `json:"className"`
+}
+
 func (s *Server) handleCreateClass(w http.ResponseWriter, r *http.Request, sess session) {
 	if !requireTeacher(w, sess) {
 		return
@@ -61,9 +71,9 @@ func (s *Server) handleCreateClass(w http.ResponseWriter, r *http.Request, sess 
 		return
 	}
 	id, _ := result.LastInsertId()
-	s.publish(r.Context(), "classroom.updated", map[string]any{
-		"classesChanged": true,
-		"className":      name,
+	s.publish(r.Context(), "classroom.updated", classCreatedEvent{
+		ClassesChanged: true,
+		ClassName:      name,
 	})
 	writeJSON(w, http.StatusOK, classInfo{
 		ID:    id,
@@ -138,9 +148,9 @@ func (s *Server) handleUpdateClass(w http.ResponseWriter, r *http.Request, sess 
 		return
 	}
 
-	s.publish(r.Context(), "classroom.updated", map[string]any{
-		"classId":   id,
-		"className": current.Name,
+	s.publish(r.Context(), "classroom.updated", classUpdatedEvent{
+		ClassID:   id,
+		ClassName: current.Name,
 	})
 	writeJSON(w, http.StatusOK, current)
 }

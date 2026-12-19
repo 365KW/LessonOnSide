@@ -1,6 +1,7 @@
 import { Button, Input } from 'antd';
 import { useRef, useState } from 'react';
 import { apiMessage } from '../../../shared/errors';
+import { UserIcon } from '../../../shared/icons';
 import { useI18n } from '../../../shared/i18n';
 import { API } from '../api';
 import { useStudentStore } from '../store';
@@ -57,7 +58,6 @@ export default function ProfilePage() {
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [busy, setBusy] = useState(false);
-  const displayName = user.name || 'Student';
 
   async function chooseAvatar(file: File | null) {
     if (!file) return;
@@ -99,7 +99,7 @@ export default function ProfilePage() {
       <div className="profile-layout">
         <section className="panel profile-identity">
           <button type="button" className="profile-avatar-large" onClick={() => fileRef.current?.click()} aria-label={t('ui.student.profile.changeAvatar')}>
-            {avatar ? <img src={avatar} alt="" /> : displayName === 'Student' ? 'S' : displayName.slice(0, 1).toUpperCase()}
+            {avatar ? <img src={avatar} alt="" /> : <UserIcon width={30} height={30} />}
           </button>
           <input ref={fileRef} type="file" accept="image/*" hidden onChange={(event) => chooseAvatar(event.target.files && event.target.files[0] || null)} />
           <Button onClick={() => fileRef.current?.click()}>{t('ui.student.profile.changeAvatar')}</Button>

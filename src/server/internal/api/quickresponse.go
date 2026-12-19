@@ -43,6 +43,64 @@ type quickAnswerInfo struct {
 	AnsweredAt  string `json:"answeredAt"`
 }
 
+type quickResponseBasePayload struct {
+	ID              int64    `json:"id"`
+	Question        string   `json:"question"`
+	Options         []string `json:"options"`
+	DurationSeconds int      `json:"durationSeconds"`
+	Status          string   `json:"status"`
+	StartedAt       string   `json:"startedAt"`
+	EndsAt          string   `json:"endsAt"`
+	EndedAt         string   `json:"endedAt,omitempty"`
+}
+
+type quickResponseTeacherPayload struct {
+	quickResponseBasePayload
+	CorrectIndex int               `json:"correctIndex"`
+	Counts       []int             `json:"counts"`
+	Answers      []quickAnswerInfo `json:"answers"`
+}
+
+type quickResponseStudentPayload struct {
+	quickResponseBasePayload
+	Selected     *int   `json:"selected,omitempty"`
+	AnsweredAt   string `json:"answeredAt,omitempty"`
+	CorrectIndex *int   `json:"correctIndex,omitempty"`
+	Result       string `json:"result,omitempty"`
+}
+
+type quickResponseTeacherResponse struct {
+	Response quickResponseTeacherPayload `json:"response"`
+}
+
+type quickResponseStudentResponse struct {
+	Response quickResponseStudentPayload `json:"response"`
+}
+
+type quickResponseEmptyResponse struct {
+	Response *quickResponseStudentPayload `json:"response"`
+}
+
+type quickResponseHistoryResponse struct {
+	Items []quickResponseTeacherPayload `json:"items"`
+}
+
+type quickResponseClassEvent struct {
+	ID      int64 `json:"id"`
+	ClassID int64 `json:"classId"`
+}
+
+type quickResponseAnsweredEvent struct {
+	ID        int64 `json:"id"`
+	StudentID int64 `json:"studentId"`
+}
+
+type quickResponseAnswerResponse struct {
+	OK         bool   `json:"ok"`
+	Selected   int    `json:"selected"`
+	AnsweredAt string `json:"answeredAt"`
+}
+
 func loadQuickResponse(ctx context.Context, db *sql.DB, id int64) (quickResponseRow, error) {
 	var (
 		row     quickResponseRow
@@ -99,7 +157,7 @@ func (s *Server) finishQuickResponse(ctx context.Context, id int64) {
 		return
 	}
 	if rows, _ := result.RowsAffected(); rows > 0 {
-		s.publish(ctx, "quick-response.ended", map[string]any{"id": id, "classId": classID})
+		s.publish(ctx, "quick-response.ended", quickResponseClassEvent{ID: id, ClassID: classID})
 	}
 }
 
@@ -145,31 +203,36 @@ func (s *Server) quickCounts(ctx context.Context, responseID int64) ([]quickAnsw
 	return answers, counts, rows.Err()
 }
 
+func quickResponseBase(row quickResponseRow) quickResponseBasePayload {
+	return quickResponseBasePayload{
+		ID:              row.ID,
+		Question:        row.Question,
+		Options:         row.Options,
+		DurationSeconds: row.DurationSeconds,
+		Status:          row.Status,
+		StartedAt:       row.StartedAt,
+		EndsAt:          row.EndsAt,
+		EndedAt:         row.EndedAt,
+	}
+}
+
 func (s *Server) writeQuickResponse(w http.ResponseWriter, r *http.Request, sess session, row quickResponseRow) {
-	payload := map[string]any{
-		"id":              row.ID,
-		"question":        row.Question,
-		"options":         row.Options,
-		"durationSeconds": row.DurationSeconds,
-		"status":          row.Status,
-		"startedAt":       row.StartedAt,
-		"endsAt":          row.EndsAt,
-	}
-	if row.EndedAt != "" {
-		payload["endedAt"] = row.EndedAt
-	}
 	if sess.Role == "teacher" {
 		answers, counts, err := s.quickCounts(r.Context(), row.ID)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "internal_error", "Could not load answers.")
 			return
 		}
-		payload["correctIndex"] = row.CorrectIndex
-		payload["counts"] = counts
-		payload["answers"] = answers
-		writeJSON(w, http.StatusOK, map[string]any{"response": payload})
+		payload := quickResponseTeacherPayload{
+			quickResponseBasePayload: quickResponseBase(row),
+			CorrectIndex:             row.CorrectIndex,
+			Counts:                   counts,
+			Answers:                  answers,
+		}
+		writeJSON(w, http.StatusOK, quickResponseTeacherResponse{Response: payload})
 		return
 	}
+	payload := quickResponseStudentPayload{quickResponseBasePayload: quickResponseBase(row)}
 	var (
 		option  int
 		correct sql.NullInt64
@@ -180,14 +243,16 @@ func (s *Server) writeQuickResponse(w http.ResponseWriter, r *http.Request, sess
 		  WHERE response_id = ? AND student_id = ?`, row.ID, sess.StudentID,
 	).Scan(&option, &correct, &stamp)
 	if err == nil {
-		payload["selected"] = option
-		payload["answeredAt"] = stamp
+		selected := option
+		payload.Selected = &selected
+		payload.AnsweredAt = stamp
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		writeError(w, http.StatusInternalServerError, "internal_error", "Could not load the answer.")
 		return
 	}
 	if row.Status == "ended" {
-		payload["correctIndex"] = row.CorrectIndex
+		correctIndex := row.CorrectIndex
+		payload.CorrectIndex = &correctIndex
 		result := "missed"
 		if err == nil {
 			if correct.Int64 == 1 {
@@ -196,9 +261,9 @@ func (s *Server) writeQuickResponse(w http.ResponseWriter, r *http.Request, sess
 				result = "wrong"
 			}
 		}
-		payload["result"] = result
+		payload.Result = result
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"response": payload})
+	writeJSON(w, http.StatusOK, quickResponseStudentResponse{Response: payload})
 }
 
 func (s *Server) handleQuickResponse(w http.ResponseWriter, r *http.Request, sess session) {
@@ -266,7 +331,7 @@ func (s *Server) handleQuickResponse(w http.ResponseWriter, r *http.Request, ses
 			return
 		}
 		id, _ := result.LastInsertId()
-		s.publish(r.Context(), "quick-response.started", map[string]any{"id": id, "classId": state.Class.ID})
+		s.publish(r.Context(), "quick-response.started", quickResponseClassEvent{ID: id, ClassID: state.Class.ID})
 		row, err := loadQuickResponse(r.Context(), s.db, id)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "internal_error", "Could not start the quick response.")
@@ -289,7 +354,7 @@ func (s *Server) handleQuickResponse(w http.ResponseWriter, r *http.Request, ses
 	}
 	row, err := s.latestQuickResponse(r.Context(), classID)
 	if errors.Is(err, sql.ErrNoRows) {
-		writeJSON(w, http.StatusOK, map[string]any{"response": nil})
+		writeJSON(w, http.StatusOK, quickResponseEmptyResponse{})
 		return
 	}
 	if err != nil {
@@ -298,6 +363,65 @@ func (s *Server) handleQuickResponse(w http.ResponseWriter, r *http.Request, ses
 	}
 	row = s.settleQuickResponse(r.Context(), row)
 	s.writeQuickResponse(w, r, sess, row)
+}
+
+func (s *Server) handleQuickResponseHistory(w http.ResponseWriter, r *http.Request, sess session) {
+	if !requireTeacher(w, sess) {
+		return
+	}
+	state, err := s.readClassroom(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "Could not load the quick response history.")
+		return
+	}
+	classID := state.Class.ID
+	if latest, err := s.latestQuickResponse(r.Context(), classID); err == nil {
+		s.settleQuickResponse(r.Context(), latest)
+	}
+	rows, err := s.db.QueryContext(r.Context(),
+		`SELECT id FROM quick_response
+		  WHERE class_id = ? AND status = 'ended'
+		  ORDER BY started_at DESC, id DESC LIMIT 30`, classID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "Could not load the quick response history.")
+		return
+	}
+	ids := make([]int64, 0, 30)
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			writeError(w, http.StatusInternalServerError, "internal_error", "Could not load the quick response history.")
+			return
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		writeError(w, http.StatusInternalServerError, "internal_error", "Could not load the quick response history.")
+		return
+	}
+	rows.Close()
+	items := make([]quickResponseTeacherPayload, 0, len(ids))
+	for _, id := range ids {
+		row, err := loadQuickResponse(r.Context(), s.db, id)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "internal_error", "Could not load the quick response history.")
+			return
+		}
+		answers, counts, err := s.quickCounts(r.Context(), row.ID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "internal_error", "Could not load the quick response history.")
+			return
+		}
+		items = append(items, quickResponseTeacherPayload{
+			quickResponseBasePayload: quickResponseBase(row),
+			CorrectIndex:             row.CorrectIndex,
+			Counts:                   counts,
+			Answers:                  answers,
+		})
+	}
+	writeJSON(w, http.StatusOK, quickResponseHistoryResponse{Items: items})
 }
 
 func (s *Server) handleQuickAnswer(w http.ResponseWriter, r *http.Request, sess session) {
@@ -357,8 +481,8 @@ func (s *Server) handleQuickAnswer(w http.ResponseWriter, r *http.Request, sess 
 		writeError(w, http.StatusConflict, "already_answered", "Your answer is already locked.")
 		return
 	}
-	s.publish(r.Context(), "quick-response.answered", map[string]any{"id": id, "studentId": sess.StudentID})
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "selected": req.OptionIndex, "answeredAt": stamp})
+	s.publish(r.Context(), "quick-response.answered", quickResponseAnsweredEvent{ID: id, StudentID: sess.StudentID})
+	writeJSON(w, http.StatusOK, quickResponseAnswerResponse{OK: true, Selected: req.OptionIndex, AnsweredAt: stamp})
 }
 
 func (s *Server) handleQuickEnd(w http.ResponseWriter, r *http.Request, sess session) {

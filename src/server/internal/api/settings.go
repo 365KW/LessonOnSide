@@ -40,8 +40,8 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request, se
 			return
 		}
 	}
-	s.publish(r.Context(), "settings.updated", map[string]any{
-		"homeworkMaxSizeMb": s.homeworkMaxMB(r.Context()),
+	s.publish(r.Context(), "settings.updated", appSettingsInfo{
+		HomeworkMaxSizeMb: s.homeworkMaxMB(r.Context()),
 	})
 	writeJSON(w, http.StatusOK, s.currentSettings(r))
 }

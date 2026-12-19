@@ -48,12 +48,15 @@ export default function LoginPage() {
     <section className="login-screen">
       <header className="login-head">
         <button className="login-logo" type="button" onClick={() => setSettingsOpen(true)} title={t('ui.common.settings')} aria-label={t('ui.common.settings')}>
-          <GearIcon width={18} height={18} />
+          <GearIcon width={16} height={16} />
         </button>
       </header>
       <div className="login-body">
         <div className="login-panel">
-          <div className="login-icon">LessonOnSide</div>
+          <div className="login-icon">
+            <strong>LessonOnSide</strong>
+            <span>{t('ui.teacher.login.subtitle')}</span>
+          </div>
           <Form onFinish={submit} layout="vertical">
             <Form.Item label={t('ui.common.password')}>
               <Input.Password

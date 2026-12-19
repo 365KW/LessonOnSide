@@ -273,6 +273,11 @@
   "ui.teacher.quick.results": "Results",
   "ui.teacher.quick.noResponse": "No quick response yet.",
   "ui.teacher.quick.answerCount": "{0} answers",
+  "ui.teacher.quick.correctCount": "{0} correct",
+  "ui.teacher.quick.noAnswers": "No answers.",
+  "ui.teacher.quick.history": "History",
+  "ui.teacher.quick.historyEmpty": "No history yet.",
+  "ui.teacher.quick.historyDetail": "History details",
   "ui.teacher.quick.emptyForm": "Enter a question and every option.",
   "ui.common.delete": "Delete",
   "ui.common.move": "Move",
@@ -518,5 +523,8 @@
   "ui.common.answers": "Answers",
   "ui.teacher.guides.latestOnly": "Only the latest publication of the selected class is shown.",
   "ui.teacher.testing.latestOnly": "Only the latest publication of the selected class is shown.",
-  "ui.teacher.typing.recordsHint": "Filter by class. The latest practice is shown by default."
+  "ui.teacher.typing.recordsHint": "Filter by class. The latest practice is shown by default.",
+  "ui.teacher.login.subtitle": "Teacher console",
+  "ui.student.login.subtitle": "Student client",
+  "ui.teacher.classroom.seatCount": "{0} seats"
 }

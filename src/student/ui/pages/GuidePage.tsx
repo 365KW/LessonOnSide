@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { apiMessage } from '../../../shared/errors';
 import { formatTime } from '../../../shared/format';
-import { RefreshIcon } from '../../../shared/icons';
+import { ArrowLeftIcon, RefreshIcon } from '../../../shared/icons';
 import { useI18n } from '../../../shared/i18n';
 import type { GuideAssignmentDetail, GuideAssignmentSummary, GuideBlock } from '../../../shared/types';
 import { API } from '../api';
@@ -171,7 +171,7 @@ export default function GuidePage() {
     <section className="page active">
       <header className="ws-bar">
         <div className="ws-left">
-          <button className="ws-icon" type="button" onClick={() => navigate('/home')} aria-label={t('ui.common.back')}>←</button>
+          <button className="ws-icon" type="button" onClick={() => navigate('/home')} aria-label={t('ui.common.back')}><ArrowLeftIcon width={17} height={17} /></button>
           <strong>{t('ui.common.guide')}</strong>
           {detail ? <span className="ws-meta">{t('ui.student.guide.progress', Math.min(Number(detail.blockIndex || 0) + 1, Number(detail.blockCount || detail.blocks.length || 1)), Number(detail.blockCount || detail.blocks.length || 1))}</span> : null}
         </div>
@@ -187,7 +187,7 @@ export default function GuidePage() {
             <div className="assigned-picker">
               <h2>{detail.title}</h2>
               <span className="ws-meta">{detail.submittedAt ? t('ui.common.submitted') : detail.completed ? t('ui.common.pending') : ''}</span>
-              <Button type="link" onClick={back}>← {t('ui.student.guide.allGuides')}</Button>
+              <Button type="link" onClick={back}><ArrowLeftIcon width={14} height={14} style={{ verticalAlign: '-2px', marginRight: 4 }} />{t('ui.student.guide.allGuides')}</Button>
             </div>
             <article className="assigned-content">
               {(Array.isArray(detail.blocks) ? detail.blocks : []).map((block, index) => index <= Number(detail.blockIndex || 0) ? renderBlock(block, index === Number(detail.blockIndex || 0) && !detail.completed, index) : null)}

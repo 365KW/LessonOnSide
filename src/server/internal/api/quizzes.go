@@ -46,11 +46,72 @@ type quizProgressRequest struct {
 	Answers json.RawMessage `json:"answers"`
 }
 
+type quizListResponse struct {
+	Quizzes []quizListItem `json:"quizzes"`
+}
+
+type quizResultListResponse struct {
+	Results []quizResultItem `json:"results"`
+}
+
+type quizAssignedEvent struct {
+	QuizID  int64 `json:"quizId"`
+	ClassID int64 `json:"classId"`
+	Count   int   `json:"count"`
+}
+
+type quizAssignResponse struct {
+	OK          bool `json:"ok"`
+	Assignments int  `json:"assignments"`
+}
+
+type studentQuizItem struct {
+	ID          int64  `json:"id"`
+	Title       string `json:"title"`
+	AssignedAt  string `json:"assignedAt"`
+	ModuleCount int    `json:"moduleCount"`
+	SubmittedAt string `json:"submittedAt"`
+	Score       *int64 `json:"score,omitempty"`
+}
+
+type studentQuizListResponse struct {
+	Quizzes []studentQuizItem `json:"quizzes"`
+}
+
+type quizAssignmentDetail struct {
+	ID          int64                        `json:"id"`
+	Title       string                       `json:"title"`
+	Modules     []map[string]json.RawMessage `json:"modules"`
+	Answers     map[string]json.RawMessage   `json:"answers"`
+	SubmittedAt string                       `json:"submittedAt"`
+	Score       *int64                       `json:"score,omitempty"`
+}
+
+type quizAlreadySubmittedResponse struct {
+	OK          bool   `json:"ok"`
+	SubmittedAt string `json:"submittedAt"`
+	Score       *int64 `json:"score,omitempty"`
+}
+
+type quizSubmitResponse struct {
+	OK          bool   `json:"ok"`
+	Score       int    `json:"score"`
+	Correct     int    `json:"correct"`
+	Total       int    `json:"total"`
+	SubmittedAt string `json:"submittedAt"`
+}
+
+type quizSubmittedEvent struct {
+	AssignmentID int64 `json:"assignmentId"`
+	StudentID    int64 `json:"studentId"`
+	Score        int   `json:"score"`
+}
+
 func validateQuizModules(raw json.RawMessage) error {
 	if len(raw) == 0 || len(raw) > maxModulesJSON {
 		return errors.New("modules are required and must be under 1 MB")
 	}
-	var modules []map[string]any
+	var modules []map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &modules); err != nil {
 		return errors.New("modules must be a JSON array")
 	}
@@ -58,49 +119,49 @@ func validateQuizModules(raw json.RawMessage) error {
 		return errors.New("modules must contain 1 to 200 questions")
 	}
 	for index, module := range modules {
-		kind, _ := module["kind"].(string)
+		kind, _ := rawJSONString(module["kind"])
 		switch kind {
 		case "choice":
-			options, _ := module["options"].([]any)
-			correct, ok := module["correct"].(float64)
+			options, _ := rawJSONArray(module["options"])
+			correct, ok := rawJSONFloat(module["correct"])
 			if len(options) < 2 || !ok || correct != float64(int(correct)) || int(correct) < 0 || int(correct) >= len(options) {
 				return fmt.Errorf("question %d needs two options and a valid correct option", index+1)
 			}
 		case "multi":
-			options, _ := module["options"].([]any)
-			correct, _ := module["correct"].([]any)
+			options, _ := rawJSONArray(module["options"])
+			correct, _ := rawJSONArray(module["correct"])
 			if len(options) < 2 || len(correct) == 0 {
 				return fmt.Errorf("question %d needs two options and at least one correct option", index+1)
 			}
 			for _, value := range correct {
-				n, ok := value.(float64)
+				n, ok := rawJSONFloat(value)
 				if !ok || n != float64(int(n)) || int(n) < 0 || int(n) >= len(options) {
 					return fmt.Errorf("question %d has an invalid correct option", index+1)
 				}
 			}
 		case "judge":
-			if _, ok := module["correct"].(bool); !ok {
+			if _, ok := rawJSONBool(module["correct"]); !ok {
 				return fmt.Errorf("question %d needs a boolean answer", index+1)
 			}
 		case "fill":
-			title, _ := module["title"].(string)
-			blanks, _ := module["blanks"].([]any)
+			title, _ := rawJSONString(module["title"])
+			blanks, _ := rawJSONArray(module["blanks"])
 			if len(blanks) > 0 {
 				known := map[int]bool{}
 				for _, raw := range blanks {
-					blank, ok := raw.(map[string]any)
+					blank, ok := rawJSONObject(raw)
 					if !ok {
 						return fmt.Errorf("question %d has an invalid blank", index+1)
 					}
-					idValue, ok := blank["id"].(float64)
+					idValue, ok := rawJSONFloat(blank["id"])
 					if !ok || idValue != float64(int(idValue)) || idValue <= 0 {
 						return fmt.Errorf("question %d has an invalid blank id", index+1)
 					}
 					id := int(idValue)
-					answers, ok := blank["answers"].([]any)
+					answers, ok := rawJSONArray(blank["answers"])
 					hasAnswer := false
 					for _, value := range answers {
-						if text, ok := value.(string); ok && strings.TrimSpace(text) != "" {
+						if text, ok := rawJSONString(value); ok && strings.TrimSpace(text) != "" {
 							hasAnswer = true
 						}
 					}
@@ -119,8 +180,8 @@ func validateQuizModules(raw json.RawMessage) error {
 				}
 				break
 			}
-			answer, _ := module["answer"].(string)
-			pattern, _ := module["pattern"].(string)
+			answer, _ := rawJSONString(module["answer"])
+			pattern, _ := rawJSONString(module["pattern"])
 			if strings.TrimSpace(answer) == "" && strings.TrimSpace(pattern) == "" {
 				return fmt.Errorf("question %d needs an answer or pattern", index+1)
 			}
@@ -136,8 +197,8 @@ func validateQuizModules(raw json.RawMessage) error {
 	return nil
 }
 
-func publicQuizModules(raw []byte) ([]map[string]any, error) {
-	var modules []map[string]any
+func publicQuizModules(raw []byte) ([]map[string]json.RawMessage, error) {
+	var modules []map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &modules); err != nil {
 		return nil, err
 	}
@@ -145,11 +206,19 @@ func publicQuizModules(raw []byte) ([]map[string]any, error) {
 		delete(module, "correct")
 		delete(module, "answer")
 		delete(module, "pattern")
-		if blanks, ok := module["blanks"].([]any); ok {
-			for _, raw := range blanks {
-				if blank, ok := raw.(map[string]any); ok {
+		if blanks, ok := rawJSONArray(module["blanks"]); ok {
+			updated := make([]json.RawMessage, len(blanks))
+			copy(updated, blanks)
+			for index, raw := range blanks {
+				if blank, ok := rawJSONObject(raw); ok {
 					delete(blank, "answers")
+					if encoded, err := json.Marshal(blank); err == nil {
+						updated[index] = encoded
+					}
 				}
+			}
+			if encoded, err := json.Marshal(updated); err == nil {
+				module["blanks"] = encoded
 			}
 		}
 	}
@@ -192,8 +261,8 @@ func normalizeQuizAnswer(text string, ignoreCase, ignoreWidth bool) string {
 	return strings.TrimSpace(text)
 }
 
-func quizBoolDefault(module map[string]any, key string) bool {
-	value, ok := module[key].(bool)
+func quizBoolDefault(module map[string]json.RawMessage, key string) bool {
+	value, ok := rawJSONBool(module[key])
 	if !ok {
 		return true
 	}
@@ -240,7 +309,7 @@ func (s *Server) handleQuizzes(w http.ResponseWriter, r *http.Request, sess sess
 			writeError(w, http.StatusInternalServerError, "internal_error", "Could not load testing.")
 			return
 		}
-		var parsed []any
+		var parsed []json.RawMessage
 		if json.Unmarshal(modules, &parsed) == nil {
 			item.ModuleCount = len(parsed)
 		}
@@ -251,7 +320,7 @@ func (s *Server) handleQuizzes(w http.ResponseWriter, r *http.Request, sess sess
 		writeError(w, http.StatusInternalServerError, "internal_error", "Could not load testing.")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"quizzes": list})
+	writeJSON(w, http.StatusOK, quizListResponse{Quizzes: list})
 }
 
 func (s *Server) handleCreateQuiz(w http.ResponseWriter, r *http.Request, sess session) {
@@ -341,7 +410,7 @@ func (s *Server) handleQuizResults(w http.ResponseWriter, r *http.Request, sess 
 			value := int(score.Int64)
 			item.Score = &value
 		}
-		var modules []any
+		var modules []json.RawMessage
 		_ = json.Unmarshal(snapshot, &modules)
 		item.ModuleCount = len(modules)
 		list = append(list, item)
@@ -350,7 +419,7 @@ func (s *Server) handleQuizResults(w http.ResponseWriter, r *http.Request, sess 
 		writeError(w, http.StatusInternalServerError, "internal_error", "Could not load results.")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"results": list})
+	writeJSON(w, http.StatusOK, quizResultListResponse{Results: list})
 }
 
 func (s *Server) handleQuiz(w http.ResponseWriter, r *http.Request, sess session) {
@@ -386,7 +455,7 @@ func (s *Server) handleQuiz(w http.ResponseWriter, r *http.Request, sess session
 			writeError(w, http.StatusNotFound, "quiz_not_found", "Testing not found.")
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "id": id})
+		writeJSON(w, http.StatusOK, okIDResponse{OK: true, ID: id})
 	default:
 		writeError(w, http.StatusMethodNotAllowed, "method_not_allowed", "Method not allowed.")
 	}
@@ -548,8 +617,8 @@ func (s *Server) handlePublishQuiz(w http.ResponseWriter, r *http.Request, sess 
 		writeError(w, http.StatusInternalServerError, "internal_error", "Could not publish testing.")
 		return
 	}
-	s.publish(r.Context(), "quiz.assigned", map[string]any{"quizId": quiz.ID, "classId": state.Class.ID, "count": count})
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "assignments": count})
+	s.publish(r.Context(), "quiz.assigned", quizAssignedEvent{QuizID: quiz.ID, ClassID: state.Class.ID, Count: count})
+	writeJSON(w, http.StatusOK, quizAssignResponse{OK: true, Assignments: count})
 }
 
 func (s *Server) loadStudentQuizAssignment(ctx context.Context, assignmentID, studentID, classID int64) (string, []byte, error) {
@@ -604,7 +673,7 @@ func (s *Server) listStudentQuizzes(w http.ResponseWriter, r *http.Request, sess
 	}
 	defer rows.Close()
 
-	list := make([]map[string]any, 0, 8)
+	list := make([]studentQuizItem, 0, 8)
 	for rows.Next() {
 		var (
 			id        int64
@@ -618,14 +687,15 @@ func (s *Server) listStudentQuizzes(w http.ResponseWriter, r *http.Request, sess
 			writeError(w, http.StatusInternalServerError, "internal_error", "Could not load testing.")
 			return
 		}
-		var modules []any
+		var modules []json.RawMessage
 		_ = json.Unmarshal(snapshot, &modules)
-		item := map[string]any{
-			"id": id, "title": title, "assignedAt": assigned,
-			"moduleCount": len(modules), "submittedAt": submitted.String,
+		item := studentQuizItem{
+			ID: id, Title: title, AssignedAt: assigned,
+			ModuleCount: len(modules), SubmittedAt: submitted.String,
 		}
 		if score.Valid {
-			item["score"] = score.Int64
+			value := score.Int64
+			item.Score = &value
 		}
 		list = append(list, item)
 	}
@@ -634,7 +704,7 @@ func (s *Server) listStudentQuizzes(w http.ResponseWriter, r *http.Request, sess
 		writeError(w, http.StatusInternalServerError, "internal_error", "Could not load testing.")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"quizzes": list})
+	writeJSON(w, http.StatusOK, studentQuizListResponse{Quizzes: list})
 }
 
 func (s *Server) handleQuizAssignment(w http.ResponseWriter, r *http.Request, sess session) {
@@ -667,17 +737,18 @@ func (s *Server) handleQuizAssignment(w http.ResponseWriter, r *http.Request, se
 		writeError(w, http.StatusInternalServerError, "internal_error", "Could not load testing.")
 		return
 	}
-	var answerMap map[string]any
+	var answerMap map[string]json.RawMessage
 	_ = json.Unmarshal(answers, &answerMap)
 	if answerMap == nil {
-		answerMap = map[string]any{}
+		answerMap = map[string]json.RawMessage{}
 	}
-	out := map[string]any{
-		"id": id, "title": title, "modules": modules,
-		"answers": answerMap, "submittedAt": submittedAt,
+	out := quizAssignmentDetail{
+		ID: id, Title: title, Modules: modules,
+		Answers: answerMap, SubmittedAt: submittedAt,
 	}
 	if score.Valid {
-		out["score"] = score.Int64
+		value := score.Int64
+		out.Score = &value
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -700,7 +771,7 @@ func (s *Server) handleQuizProgress(w http.ResponseWriter, r *http.Request, sess
 		writeError(w, http.StatusBadRequest, "invalid_answers", "Answers are invalid.")
 		return
 	}
-	var check map[string]any
+	var check map[string]json.RawMessage
 	if err := json.Unmarshal(req.Answers, &check); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_answers", "Answers must be a JSON object.")
 		return
@@ -733,27 +804,28 @@ func (s *Server) handleQuizProgress(w http.ResponseWriter, r *http.Request, sess
 		writeError(w, http.StatusInternalServerError, "internal_error", "Could not save answers.")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	writeJSON(w, http.StatusOK, okResponse{OK: true})
 }
 
-func gradeQuizModule(module map[string]any, answer any) bool {
-	switch module["kind"] {
+func gradeQuizModule(module map[string]json.RawMessage, answer json.RawMessage) bool {
+	kind, _ := rawJSONString(module["kind"])
+	switch kind {
 	case "choice":
-		correct, _ := module["correct"].(float64)
-		given, _ := answer.(float64)
+		correct, _ := rawJSONFloat(module["correct"])
+		given, _ := rawJSONFloat(answer)
 		return given == correct
 	case "multi":
-		correct, _ := module["correct"].([]any)
-		given, _ := answer.([]any)
+		correct, _ := rawJSONArray(module["correct"])
+		given, _ := rawJSONArray(answer)
 		want := map[int]bool{}
 		for _, value := range correct {
-			if n, ok := value.(float64); ok {
+			if n, ok := rawJSONFloat(value); ok {
 				want[int(n)] = true
 			}
 		}
 		got := map[int]bool{}
 		for _, value := range given {
-			if n, ok := value.(float64); ok {
+			if n, ok := rawJSONFloat(value); ok {
 				got[int(n)] = true
 			}
 		}
@@ -767,25 +839,25 @@ func gradeQuizModule(module map[string]any, answer any) bool {
 		}
 		return true
 	case "judge":
-		correct, _ := module["correct"].(bool)
-		given, _ := answer.(bool)
+		correct, _ := rawJSONBool(module["correct"])
+		given, _ := rawJSONBool(answer)
 		return given == correct
 	case "fill":
-		if blanks, ok := module["blanks"].([]any); ok && len(blanks) > 0 {
-			given, _ := answer.(map[string]any)
+		if blanks, ok := rawJSONArray(module["blanks"]); ok && len(blanks) > 0 {
+			given, _ := rawJSONObject(answer)
 			ignoreCase := quizBoolDefault(module, "ignoreCase")
 			ignoreWidth := quizBoolDefault(module, "ignoreWidth")
 			for _, raw := range blanks {
-				blank, _ := raw.(map[string]any)
-				idValue, _ := blank["id"].(float64)
-				text, _ := given[strconv.Itoa(int(idValue))].(string)
+				blank, _ := rawJSONObject(raw)
+				idValue, _ := rawJSONFloat(blank["id"])
+				text, _ := rawJSONString(given[strconv.Itoa(int(idValue))])
 				if strings.TrimSpace(text) == "" {
 					return false
 				}
-				accepted, _ := blank["answers"].([]any)
+				accepted, _ := rawJSONArray(blank["answers"])
 				matched := false
 				for _, value := range accepted {
-					want, _ := value.(string)
+					want, _ := rawJSONString(value)
 					if normalizeQuizAnswer(text, ignoreCase, ignoreWidth) == normalizeQuizAnswer(want, ignoreCase, ignoreWidth) {
 						matched = true
 						break
@@ -797,12 +869,12 @@ func gradeQuizModule(module map[string]any, answer any) bool {
 			}
 			return true
 		}
-		given, _ := answer.(string)
-		if pattern, _ := module["pattern"].(string); strings.TrimSpace(pattern) != "" {
+		given, _ := rawJSONString(answer)
+		if pattern, _ := rawJSONString(module["pattern"]); strings.TrimSpace(pattern) != "" {
 			re, err := regexp.Compile(pattern)
 			return err == nil && re.MatchString(given)
 		}
-		want, _ := module["answer"].(string)
+		want, _ := rawJSONString(module["answer"])
 		return strings.EqualFold(strings.TrimSpace(given), strings.TrimSpace(want))
 	}
 	return false
@@ -834,16 +906,17 @@ func (s *Server) handleQuizSubmit(w http.ResponseWriter, r *http.Request, sess s
 		return
 	}
 	if submittedAt != "" {
-		out := map[string]any{"ok": true, "submittedAt": submittedAt}
+		out := quizAlreadySubmittedResponse{OK: true, SubmittedAt: submittedAt}
 		if existingScore.Valid {
-			out["score"] = existingScore.Int64
+			value := existingScore.Int64
+			out.Score = &value
 		}
 		writeJSON(w, http.StatusOK, out)
 		return
 	}
 	var (
-		modules   []map[string]any
-		answerMap map[string]any
+		modules   []map[string]json.RawMessage
+		answerMap map[string]json.RawMessage
 	)
 	_ = json.Unmarshal(snapshot, &modules)
 	_ = json.Unmarshal(answers, &answerMap)
@@ -868,6 +941,8 @@ func (s *Server) handleQuizSubmit(w http.ResponseWriter, r *http.Request, sess s
 		writeError(w, http.StatusInternalServerError, "internal_error", "Could not submit testing.")
 		return
 	}
-	s.publish(r.Context(), "quiz.submitted", map[string]any{"assignmentId": id, "studentId": sess.StudentID, "score": score})
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "score": score, "correct": correct, "total": len(modules), "submittedAt": stamp})
+	s.publish(r.Context(), "quiz.submitted", quizSubmittedEvent{AssignmentID: id, StudentID: sess.StudentID, Score: score})
+	writeJSON(w, http.StatusOK, quizSubmitResponse{
+		OK: true, Score: score, Correct: correct, Total: len(modules), SubmittedAt: stamp,
+	})
 }

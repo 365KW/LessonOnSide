@@ -173,6 +173,7 @@ func (s *Server) routes() {
 
 	s.mux.Handle("GET /api/quick-response", s.authed(s.handleQuickResponse))
 	s.mux.Handle("POST /api/quick-response", s.authed(s.handleQuickResponse))
+	s.mux.Handle("GET /api/quick-response/history", s.authed(s.handleQuickResponseHistory))
 	s.mux.Handle("POST /api/quick-response/{id}/answer", s.authed(s.handleQuickAnswer))
 	s.mux.Handle("POST /api/quick-response/{id}/end", s.authed(s.handleQuickEnd))
 
@@ -345,11 +346,11 @@ func bearerToken(r *http.Request) string {
 	return ""
 }
 
-func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
+func decodeJSON(w http.ResponseWriter, r *http.Request, dst interface{}) bool {
 	return decodeJSONLimit(w, r, dst, 1<<20)
 }
 
-func decodeJSONLimit(w http.ResponseWriter, r *http.Request, dst any, limit int64) bool {
+func decodeJSONLimit(w http.ResponseWriter, r *http.Request, dst interface{}, limit int64) bool {
 	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
@@ -364,7 +365,7 @@ func decodeJSONLimit(w http.ResponseWriter, r *http.Request, dst any, limit int6
 	return true
 }
 
-func writeJSON(w http.ResponseWriter, status int, payload any) {
+func writeJSON(w http.ResponseWriter, status int, payload interface{}) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(payload)
@@ -375,8 +376,21 @@ type apiError struct {
 	Message string `json:"message"`
 }
 
+type errorResponse struct {
+	Error apiError `json:"error"`
+}
+
+type okResponse struct {
+	OK bool `json:"ok"`
+}
+
+type okIDResponse struct {
+	OK bool  `json:"ok"`
+	ID int64 `json:"id"`
+}
+
 func writeError(w http.ResponseWriter, status int, code, message string) {
-	writeJSON(w, status, map[string]any{"error": apiError{Code: code, Message: message}})
+	writeJSON(w, status, errorResponse{Error: apiError{Code: code, Message: message}})
 }
 
 func now() string {
@@ -392,7 +406,7 @@ type Event struct {
 	CreatedAt string          `json:"createdAt"`
 }
 
-func (s *Server) publish(ctx context.Context, eventType string, payload any) {
+func (s *Server) publish(ctx context.Context, eventType string, payload interface{}) {
 	raw, err := json.Marshal(payload)
 	if err != nil {
 		slog.Error("marshal event", "type", eventType, "error", err)

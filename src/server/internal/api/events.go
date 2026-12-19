@@ -128,11 +128,16 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		if !visibleTo(sess, ev) {
 			return
 		}
-		payload := map[string]any{
-			"id":        ev.ID,
-			"type":      ev.Type,
-			"createdAt": ev.CreatedAt,
-			"data":      json.RawMessage(ev.Data),
+		payload := struct {
+			ID        int64           `json:"id"`
+			Type      string          `json:"type"`
+			CreatedAt string          `json:"createdAt"`
+			Data      json.RawMessage `json:"data"`
+		}{
+			ID:        ev.ID,
+			Type:      ev.Type,
+			CreatedAt: ev.CreatedAt,
+			Data:      json.RawMessage(ev.Data),
 		}
 		raw, err := json.Marshal(payload)
 		if err != nil {
